@@ -50,9 +50,9 @@ a process, the first collection ≤ 500 ms. Baselines are back to back, as CI ru
 
 | When | Commit | Machine | Change | processes | steady | µs/proc | first | psutil | lead | agree with psutil | Result |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 12-05 09:21 | `41afe7a` | Linux x86_64 (this box) | First run of the own collectors | 725 | 6.74 ms | 9.3 | 12.3 ms | 212 ms | 31.4× | 724/724 | [linux](results/collect-linux-20261205-0921.json) |
+| 12-05 09:21 | `41afe7a` | Linux x86_64 (this box) | First run of the own collectors | 725 | 6.74 ms | 9.3 | 12.3 ms | 212 ms | 31.4× | 724/724 (RSS 723) | [linux](results/collect-linux-20261205-0921.json) |
 | 12-05 09:21 | `41afe7a` | Mac arm64 (M5) | First run | 667 | 1.06 ms | 1.6 | 7.2 ms | 24.0 ms | 22.6× | 667/667 | [macos](results/collect-macos-20261205-0921.json) |
-| 12-05 09:21 | `41afe7a` | Windows AMD64 (32 cores) | First run | 345 | 9.89 ms | 28.7 | 15.3 ms | 4.18 s | 423× | 344/346 cmdline, rest 346/346 | [windows](results/collect-windows-20261205-0921.json) |
+| 12-05 09:21 | `41afe7a` | Windows AMD64 (32 cores) | First run | 345 | 9.89 ms | 28.7 | 15.3 ms | 4.18 s | 423× | 346/346 (cmdline 344, RSS 345) | [windows](results/collect-windows-20261205-0921.json) |
 
 `41afe7a` is the commit measured, before its rebase onto `9a36890` (the collector code is the same).
 At the app's pace (`--interval 1`, `0d7db05`): Linux box 16.1 ms for 749, the slow 4-core Linux box
