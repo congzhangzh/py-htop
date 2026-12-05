@@ -6,7 +6,18 @@ priority, suspend and resume, CPU affinity), in English, Chinese, Japanese and F
 Built for modern terminals (Ghostty, Windows Terminal, kitty, WezTerm); older ones get a
 plainer screen, never a broken one.
 
-Not released yet. From a checkout:
+Not released yet. Once it is on PyPI:
+
+```
+uvx py-htop                  # try it without installing
+uvx --from py-htop pht       # the same, by its short name
+uv tool install py-htop      # install it: gives both commands, py-htop and pht
+```
+
+`pht` is only a command of py-htop: `uvx pht` alone would fetch another project of that
+name from PyPI.
+
+From a checkout:
 
 ```
 uv run py-htop --once     # one listing of every process, as text

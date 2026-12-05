@@ -33,7 +33,8 @@ Issues = "https://github.com/congzhangzh/py-htop/issues"
 
 [project.scripts]
 py-htop = "py_htop:main"          # `uvx py-htop` runs it
-pht = "py_htop:main"              # the same, short
+pht = "py_htop:main"              # the same, short: `uvx --from py-htop pht` (never `uvx pht`:
+                                  # pht on PyPI is another project)
 py-htop-ctl = "py_htop.ctl:main"  # the debug IPC client: screen as text, state, timings, keys
 
 [build-system]

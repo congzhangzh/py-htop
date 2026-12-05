@@ -32,4 +32,10 @@ real = run("--screen", "120x40").splitlines()
 assert any("PID" in r and "Command" in r for r in real), real[:8]
 fake = run("--screen", "100x30", "--fake", "--lang", "zh").splitlines()
 assert any("命令" in r for r in fake), fake[:8]
+if len(sys.argv) <= 1:  # installed as a tool: the short command is there too
+    pht = shutil.which("pht")
+    assert pht, "smoke: pht is missing beside py-htop"
+    r = subprocess.run([pht, "--version"], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env, timeout=60)
+    assert r.returncode == 0 and r.stdout == v, (r.returncode, r.stdout, r.stderr)
 print(f"smoke ok: {v.strip()}; {once[-1].lstrip('# ')}")

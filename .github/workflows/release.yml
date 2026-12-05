@@ -10,6 +10,10 @@ name: release
 #   smoke×OS  `uv tool install` of that wheel, then release/smoke.py
 #   draft     a GitHub draft release with every file, notes from the commits since the last
 #   pypi      the wheel and the sdist to PyPI (Trusted Publishing, environment pypi)
+#
+# PyPI's trusted publisher is registered with exactly: project py-htop, owner congzhangzh,
+# repo py-htop, workflow .github/workflows/release.yml, environment pypi. Never rename this
+# file or the environment, or PyPI refuses the upload.
 #   release   the draft published
 on:
   push:
@@ -153,7 +157,7 @@ jobs:
             echo
             echo "$NEWS"
             echo
-            echo "**Install** (needs [uv](https://docs.astral.sh/uv/)): \`uv tool install py-htop==$VERSION\`, or try it with \`uvx py-htop\`. The commands are \`py-htop\` and \`pht\`."
+            echo "**Install** (needs [uv](https://docs.astral.sh/uv/)): \`uv tool install py-htop==$VERSION\`, which gives both commands, \`py-htop\` and the short \`pht\`. To try it without installing: \`uvx py-htop\`, or \`uvx --from py-htop pht\` (never \`uvx pht\`: that name on PyPI is another project)."
             echo
             echo "Published once, never replaced."
           } > ../notes.md
