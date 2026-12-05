@@ -45,6 +45,8 @@ def test_own_collector_finds_us(own):
     assert s.uptime > 0 and s.threads >= s.tasks
     assert (s.load is None) == (sys.platform == "win32")
     assert all(0.0 <= c <= 100.0 for c in s.cpu_pct)
+    # a bar per logical CPU (20261205.2 showed 1 of 32 on Windows): the OS's own count
+    assert len(s.cpu_pct) == os.cpu_count(), (len(s.cpu_pct), os.cpu_count())
 
 
 def _psutil_start() -> float:

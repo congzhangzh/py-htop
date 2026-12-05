@@ -99,6 +99,13 @@ class WindowsCollector:
         self._ntq.argtypes = [ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
                               ctypes.POINTER(ctypes.c_ulong)]
         self._ntq.restype = ctypes.c_long
+        try:                       # per processor group (Windows 7+): beyond 64 cores too
+            self._ntqx = ntdll.NtQuerySystemInformationEx
+            self._ntqx.argtypes = [ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p,
+                                   ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
+            self._ntqx.restype = ctypes.c_long
+        except AttributeError:
+            self._ntqx = None
         self._ntqip = ntdll.NtQueryInformationProcess
         self._ntqip.argtypes = [W.HANDLE, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
                                 ctypes.POINTER(ctypes.c_ulong)]
@@ -127,7 +134,16 @@ class WindowsCollector:
         k32.GetSystemInfo(si)
         self._page = struct.unpack_from("<I", si.raw, 4)[0] or 4096
         self._buf = ctypes.create_string_buffer(1 << 20)
-        self._cpubuf = ctypes.create_string_buffer(_CPU.size)   # grown to exactly n cores
+        # SystemProcessorPerformanceInformation fills as many cores as the buffer holds and says
+        # success (one core for a one-core buffer: 20261205.2 showed 1 bar of 32), and refuses a
+        # buffer much bigger than all of them: so each processor group's buffer is sized exactly
+        # from its own count (a group holds at most 64; plain class 8 sees only the caller's)
+        k32.GetActiveProcessorGroupCount.restype = ctypes.c_ushort
+        k32.GetActiveProcessorCount.argtypes = [ctypes.c_ushort]
+        k32.GetActiveProcessorCount.restype = ctypes.c_ulong
+        groups = k32.GetActiveProcessorGroupCount() or 1
+        self._groups = [(g, max(1, k32.GetActiveProcessorCount(g))) for g in range(groups)]
+        self._cpubufs = [ctypes.create_string_buffer(_CPU.size * n) for _, n in self._groups]
         self._pfbuf = ctypes.create_string_buffer(1 << 10)
         self._mem = _MEMORYSTATUSEX(dwLength=ctypes.sizeof(_MEMORYSTATUSEX))
         self._sids: dict[bytes, str] = {}
@@ -138,9 +154,9 @@ class WindowsCollector:
     def _query(self, cls: int, buf_attr: str, exact: bool = False) -> tuple[memoryview, int, int]:
         """One NtQuerySystemInformation call into self.<buf_attr>, grown when the kernel asks.
 
-        exact: the class wants exactly the size it names (SystemProcessorPerformanceInformation
-        answers STATUS_INFO_LENGTH_MISMATCH to a bigger buffer too; measured: doubling past it
-        wrapped the ULONG length after allocating gigabytes, 1.6 s for the first call)."""
+        exact: grow to exactly the size the kernel names, no slack. (Per-core CPU does not come
+        through here: see _core_times. Growing without a cap once wrapped the ULONG length after
+        gigabytes, 1.6 s for a first call: hence _MAX_BUF.)"""
         need = ctypes.c_ulong()
         for _ in range(8):
             buf = getattr(self, buf_attr)
@@ -211,10 +227,31 @@ class WindowsCollector:
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 
+    def _core_times(self) -> list[tuple[int, int]]:
+        """(busy, total) in 100 ns ticks for every logical processor, group by group."""
+        cores: list[tuple[int, int]] = []
+        n = ctypes.c_ulong()
+        for (group, _count), buf in zip(self._groups, self._cpubufs):
+            if self._ntqx is not None:
+                g = ctypes.c_ushort(group)
+                st = self._ntqx(8, ctypes.byref(g), ctypes.sizeof(g), buf, len(buf), ctypes.byref(n))
+            elif group == 0:
+                st = self._ntq(8, buf, len(buf), ctypes.byref(n))
+            else:
+                break
+            if st < 0:
+                if group == 0 and self._ntqx is not None:   # no Ex for this class: the plain call
+                    st = self._ntq(8, buf, len(buf), ctypes.byref(n))
+                if st < 0:
+                    raise OSError(f"SystemProcessorPerformanceInformation: 0x{st & 0xffffffff:08x}")
+            mv = memoryview(buf).cast("B")
+            for o in range(0, min(n.value, len(buf)) - _CPU.size + 1, _CPU.size):
+                idle, kernel, user, *_ = _CPU.unpack_from(mv, o)
+                cores.append((kernel - idle + user, kernel + user))   # kernel includes idle
+        return cores
+
     def _meters(self) -> SystemInfo:
-        mv, _, n = self._query(8, "_cpubuf", exact=True)       # SystemProcessorPerformanceInformation
-        cores = [(k - i + u, k + u) for i, k, u, *_ in
-                 (_CPU.unpack_from(mv, o) for o in range(0, n - _CPU.size + 1, _CPU.size))]
+        cores = self._core_times()
         prev = self._prev_cpu if self._prev_cpu and len(self._prev_cpu) == len(cores) else None
         self._prev_cpu = cores
         pct = []
