@@ -124,9 +124,15 @@ def main() -> int:
               fatal=True)
         _, _, spid, address = line.strip().split(" ", 3)
         SERVER_PID = int(spid)
-        hello = ctl_json("hello")
+        hello = ctl_json("hello")                    # answered even while a frame is slow
         version = hello.get("version", "")
         check("hello", hello.get("pid") == SERVER_PID, json.dumps(hello))
+        t_up, end = time.monotonic(), time.monotonic() + 90
+        while hello.get("frames", 0) < 1 and time.monotonic() < end:
+            time.sleep(0.25)
+            hello = ctl_json("hello")
+        check("first frame", hello.get("frames", 0) >= 1,
+              f"{time.monotonic() - t_up:.1f} s after the channel opened", fatal=True)
 
         # -- wait for the child to be in the list (the first collections) ---------------------
         end, err = time.monotonic() + 30, ""

@@ -9,10 +9,12 @@ else ~/.cache/py-htop); on Windows a named pipe `\\\\.\\pipe\\py-htop-<user SID>
 lets in only this user, and no remote client. The protocol is in proto.py (JSON lines).
 
 Threads only move bytes: a listener thread accepts, one thread per client reads its lines and
-waits for the answer. Every answer is made by poll(), on the app's thread, so the app's state
-is never touched from two threads and a frame is never blocked: poll() takes what is queued
-and returns (a microsecond when nothing came). A client gets {"error": ...} when the app has
-not polled for ANSWER_WAIT seconds.
+waits for the answer. Every answer that reads the app's state or changes it (screen, state,
+keys, resize) is made by poll(), on the app's thread, so the state is never touched from two
+threads and a frame is never blocked: poll() takes what is queued and returns (a microsecond
+when nothing came). `hello` and `timings` only read plain numbers and are answered at once on
+the client's thread, so a slow frame (a cold collection) still shows as alive, with its
+timings. A client gets {"error": ...} when the app has not polled for ANSWER_WAIT seconds.
 """
 from __future__ import annotations
 
@@ -26,8 +28,9 @@ from typing import Any
 
 from py_htop.ipc.proto import MAX_LINE, Answerer, decode, encode
 
-ANSWER_WAIT = 10.0
+ANSWER_WAIT = 30.0                # a cold first collection on Windows takes > 10 s
 WIN = sys.platform == "win32"
+OFF_THREAD = ("hello", "timings")   # read only plain numbers: answered without the app's thread
 
 
 # -- where the channels are ---------------------------------------------------------------------
@@ -283,6 +286,8 @@ class Server:
             req = decode(line)
         except ValueError as e:
             return {"error": f"not JSON: {e}"}, False
+        if isinstance(req, dict) and req.get("cmd") in OFF_THREAD:
+            return self.answerer.answer(req), False
         r = _Req(req)
         self._q.put(r)
         if not r.done.wait(ANSWER_WAIT):

@@ -140,7 +140,10 @@ def test_no_answer_when_not_polled(chan_dir, monkeypatch):
     with ipc.serve(app) as server:
         with ipc.Client(server.address, timeout=5) as c:
             got = c.request({"cmd": "state"})           # nobody calls poll()
+            hello = c.request({"cmd": "hello"})         # answered without the app's thread
+            tim = c.request({"cmd": "timings"})
     assert "did not answer" in got["error"]
+    assert hello["pid"] == os.getpid() and hello["frames"] == 0 and tim["frames"] == 0
 
 
 def test_poll_is_cheap_when_idle(chan_dir):
