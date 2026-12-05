@@ -736,7 +736,7 @@ def app_shown(app):
 
 def test_sort_by_gpu_puts_unknown_last():
     cell = columns.BY_KEY["gpu"]
-    assert cell.cell(Proc(1, 0, "a", gpu_pct=None), 0) == "—"
+    assert cell.cell(Proc(1, 0, "a", gpu_pct=None), 0) == "-"
     assert cell.cell(Proc(1, 0, "a", gpu_pct=7.5), 0) == "7.5"
     ps = [Proc(1, 0, "a", gpu_pct=None), Proc(2, 0, "b", gpu_pct=5.0), Proc(3, 0, "c", gpu_pct=0.0)]
     ps.sort(key=lambda p: cell.sort(p, 0), reverse=True)
