@@ -51,4 +51,12 @@ CATALOG = {
     "help.affinity": "set the CPUs a process may run on", "help.overlay": "the debug overlay",
     "help.help": "this help", "help.quit": "quit", "help.mouse_keys": "Mouse",
     "help.mouse": "click a row to select it, a header to sort by it, wheel to scroll",
+    "hdr.paused": "PAUSED",
+    "help.pause": "pause or resume: freeze the list and the meters",
+    "help.shots": "save the screen (w) or the whole process table (W) to files",
+    "help.save": "save this view as my default (settings file)",
+    "msg.saved": "Saved: {path}",
+    "msg.save_failed": "Could not save: {detail}",
+    "msg.settings_saved": "Saved the view as default: {path}",
+    "msg.settings_bad": "Settings not used: {keys}",
 }

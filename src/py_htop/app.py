@@ -42,6 +42,8 @@ class State:
     folded: set[int] = field(default_factory=set)  # tree: pids whose children are hidden
     follow: int | None = None    # F: this pid stays selected as the list moves, until a move
     hscroll: int = 0             # cells the list and its header are scrolled left (htop's scrollH)
+    paused: bool = False         # Z: the list and the meters stay as they are (no collection)
+    columns: tuple = ()          # the column keys shown, in table order; () = all (settings file)
 
 
 class App:
@@ -60,6 +62,7 @@ class App:
         self.menu_targets: list[int] = []  # the pids a menu acts on, fixed when it opened
         self.affinity: list[bool] = []
         self.pid_cells = 7           # the PID column's width (view.py sizes it per frame)
+        self.shots_dir = ""          # where screenshots and snapshots go ("" = the current directory)
         self._next_collect = 0.0
         self._dirty = False          # handle() was called (keys from the input or the IPC)
         self._cpu_mark = (time.monotonic(), time.process_time())
@@ -69,15 +72,15 @@ class App:
         """One frame: wait at most `timeout` for input, collect if due, draw and present if
         anything changed (always on the first frame). Returns whether a frame was drawn."""
         changed = self.timings.frames == 0
-        if self.snap is None or time.monotonic() >= self._next_collect:
+        if self.snap is None or (time.monotonic() >= self._next_collect and not self.state.paused):
             self._collect()
             changed = True
-        else:
+        elif not self.state.paused:
             timeout = min(timeout, max(self._next_collect - time.monotonic(), 0.0))
         for ev in self.input.read(timeout):
             self.handle(ev)
         changed = changed or self._dirty
-        if not changed and time.monotonic() >= self._next_collect:
+        if not changed and time.monotonic() >= self._next_collect and not self.state.paused:
             self._collect()
             changed = True
         if changed:
@@ -132,6 +135,17 @@ class App:
             msg += " " + t("ops.n_refused", n=len(bad), total=len(results))
         self.state.message = msg
 
+    def load_settings(self, data: dict | None = None) -> None:
+        """Apply the settings file (ui/settings.py); a bad entry is named in the footer."""
+        from py_htop.ui import settings
+        broken = False
+        if data is None:
+            data, broken = settings.load_checked()
+        bad = ["settings.toml"] if broken else settings.apply(self, data)
+        if bad:
+            from py_htop.i18n import t
+            self.state.message = t("msg.settings_bad", keys=", ".join(bad))
+
     def state_dict(self) -> dict:
         d = asdict(self.state)
         d["tagged"] = sorted(self.state.tagged)
@@ -150,7 +164,7 @@ class App:
             self.renderer.start()
         try:
             while not self.state.quit:
-                wait = max(self._next_collect - time.monotonic(), 0.0)
+                wait = 1.0 if self.state.paused else max(self._next_collect - time.monotonic(), 0.0)
                 if server is not None:
                     server.poll()
                     if self.state.quit:            # q came through the channel

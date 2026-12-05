@@ -57,7 +57,8 @@ HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"),
         ("F3 /", "help.search"), ("F4 \\", "help.filter"), ("F5 t", "help.tree"),
         ("- + *", "help.fold"), ("F6 < >", "help.sort"), ("P M T N", "help.sort_keys"),
         ("I", "help.invert"), ("F", "help.follow"), ("u", "help.user"), ("F7 ]  F8 [", "help.nice"),
-        ("F9 k", "help.kill"), ("a", "help.affinity"), ("F12 D", "help.overlay"),
+        ("F9 k", "help.kill"), ("a", "help.affinity"), ("Z", "help.pause"),
+        ("w W", "help.shots"), ("Y", "help.save"), ("F12 D", "help.overlay"),
         ("F1 h ?", "help.help"), ("F10 q", "help.quit"), ("@help.mouse_keys", "help.mouse")]
 
 
@@ -121,6 +122,8 @@ def _header(app: "App") -> int:
     right.append(t("hdr.uptime", t=uptime(sysi.uptime)))
     for i, line in enumerate(right):
         _label_line(app, half + 1, y + i, line, s.cols - half - 1)
+    if app.state.paused:                      # in the blank row under the right-hand meters
+        _label_line(app, half + 1, y + max(2, len(right)), t("hdr.paused"), s.cols - half - 1)
     return y + max(2, len(right)) + 1
 
 
@@ -174,13 +177,18 @@ def _label_line(app: "App", x: int, y: int, line: str, w: int) -> None:
     app.screen.put(x2, y, fit(tail, max(w - (x2 - x), 0)), VALUE)
 
 
+def shown(st) -> list:
+    """The columns drawn, in table order: all unless the settings file lists some."""
+    return [c for c in COLUMNS if c.key in st.columns] if st.columns else COLUMNS
+
+
 def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
     """The header row, scrolled left by state.hscroll with the rows (htop: nothing pinned);
     returns each visible column's on-screen (x0, x1, key) for the mouse."""
     s, st = app.screen, app.state
     s.put(0, y, " " * s.cols, HEAD)
     x, spans = -st.hscroll, []
-    for c in COLUMNS:
+    for c in shown(st):
         w = col_width(c, app.pid_cells) or max(s.cols - x, 0)
         style = HEAD_SORT if c.key == st.sort else HEAD
         s.put(x, y, fit(t(c.title), w, c.align), style)
@@ -201,7 +209,7 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
     if selected:
         s.put(0, y, " " * s.cols, SEL)
     x = -st.hscroll
-    for c in COLUMNS:
+    for c in shown(st):
         if c.key == "command":
             break
         if p.denied and c.key in DENIED_COLS:
@@ -220,6 +228,9 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
         s.put(x, y, fit(text, cw, c.align), style)
         s.put(x + cw, y, " ", base)
         x += cw + 1
+    app.layout["cmd_x"] = x + st.hscroll
+    if "command" not in (st.columns or ("command",)):
+        return
     w = max(s.cols - x, 0)
     cmd = command_text(p, prefix)
     if p.cmdline is None:
@@ -227,7 +238,6 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
     else:
         style = base
     s.put(x, y, fit(cmd, w), style)
-    app.layout["cmd_x"] = x + st.hscroll
 
 
 def command_text(p, prefix: str) -> str:
@@ -244,6 +254,8 @@ def selected_cells(app: "App") -> int:
     if not 0 <= st.selected < len(app.visible) or "cmd_x" not in app.layout:
         return 0
     p = app.visible[st.selected]
+    if st.columns and "command" not in st.columns:
+        return app.layout["cmd_x"]            # no Command column: the row ends where it began
     return app.layout["cmd_x"] + width(command_text(p, app.layout.get("prefix", {}).get(p.pid, "")))
 
 

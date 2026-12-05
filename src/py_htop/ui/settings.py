@@ -1,11 +1,19 @@
-"""The settings file, read at start (the F2 panel that writes it comes later).
+"""The settings file, read at start and written by `Y` ("save this view as my default").
 
 Where: $PY_HTOP_CONFIG if set; Windows %APPDATA%\\py-htop\\settings.toml; elsewhere
-$XDG_CONFIG_HOME/py-htop/settings.toml (default ~/.config). Today it holds:
+$XDG_CONFIG_HOME/py-htop/settings.toml (default ~/.config). It holds:
 
     lang = "zh"          # en zh ja fr; the command line's --lang wins over it
+    delay = 15           # the refresh interval in tenths of a second; -d wins over it
+    sort = "cpu"         # a column key: pid user pri ni virt res s cpu mem time command
+    reverse = true       # high to low
+    tree = false
+    columns = ["pid", "user", "cpu", "command"]   # shown, in table order (default: all)
+    shots_dir = "~/shots"   # where screenshots and snapshots go (default: the current directory)
 
-A missing or broken file is no settings at all: the program never fails to start over it.
+A missing or broken file is no settings at all: the program never fails to start over it (a
+broken file, or an entry of the wrong kind, is named in the footer). `Y` rewrites only the
+entries above except `lang`, keeping the file's comments and every other line.
 """
 from __future__ import annotations
 
@@ -36,3 +44,116 @@ def load(env: dict[str, str] | None = None) -> dict:
         return tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return {}
+
+
+def load_checked(env: dict[str, str] | None = None) -> tuple[dict, bool]:
+    """(settings, broken): broken when the file exists but cannot be read as TOML."""
+    try:
+        with open(path(env), "rb") as f:
+            data = f.read()
+    except OSError:
+        return {}, False
+    import tomllib
+    try:
+        return tomllib.loads(data.decode("utf-8")), False
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return {}, True
+
+
+def apply(app, data: dict) -> list[str]:
+    """Put the settings into the app's state; returns the names of the entries it could not use."""
+    from py_htop.ui.columns import BY_KEY, COLUMNS
+    st, bad = app.state, []
+    if "delay" in data:
+        d = data["delay"]
+        if isinstance(d, int) and not isinstance(d, bool) and d >= 1:
+            app.interval = d / 10.0
+        else:
+            bad.append("delay")
+    if "sort" in data:
+        if data["sort"] in BY_KEY:
+            st.sort = data["sort"]
+            st.reverse = BY_KEY[st.sort].numeric
+        else:
+            bad.append("sort")
+    for name in ("reverse", "tree"):
+        if name in data:
+            if isinstance(data[name], bool):
+                setattr(st, name, data[name])
+            else:
+                bad.append(name)
+    if "columns" in data:
+        cols = data["columns"]
+        if isinstance(cols, list) and cols and all(c in BY_KEY for c in cols):
+            st.columns = tuple(c.key for c in COLUMNS if c.key in cols)
+        else:
+            bad.append("columns")
+    if "shots_dir" in data:
+        if isinstance(data["shots_dir"], str):
+            app.shots_dir = os.path.expanduser(data["shots_dir"])
+        else:
+            bad.append("shots_dir")
+    return bad
+
+
+def _toml(v) -> str:
+    import json
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml(x) for x in v) + "]"
+    return json.dumps(v, ensure_ascii=False)       # a TOML basic string is JSON's
+
+
+def save(app, env: dict[str, str] | None = None) -> str:
+    """Write the view as the default (`Y`); returns the file's path. Keeps the file's comments
+    and the lines it does not manage; raises ValueError for a broken file (never overwritten)
+    and OSError when it cannot be written."""
+    import re
+    import tomllib
+    st = app.state
+    from py_htop.ui.columns import COLUMNS
+    new = {"delay": max(1, round(app.interval * 10)), "sort": st.sort, "reverse": st.reverse,
+           "tree": st.tree, "columns": list(st.columns or tuple(c.key for c in COLUMNS))}
+    if app.shots_dir:
+        new["shots_dir"] = app.shots_dir
+    p = path(env)
+    try:
+        with open(p, encoding="utf-8", newline="") as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = ""
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"{p}: {e}") from None
+    lines = text.splitlines(keepends=True)
+    top = next((i for i, l in enumerate(lines) if l.lstrip().startswith("[")), len(lines))
+    nl = "\r\n" if "\r\n" in text else "\n"
+    pending = []
+    for key, val in new.items():
+        line_re = re.compile(rf"^(\s*{key}\s*=\s*)(\"(?:[^\"\\]|\\.)*\"|\[[^\]]*\]|[^#\s]+)(\s*#.*?)?(\r?\n)?$")
+        for i in range(top):
+            m = line_re.match(lines[i])
+            if m:
+                lines[i] = m.group(1) + _toml(val) + (m.group(3) or "") + (m.group(4) or "")
+                break
+        else:
+            pending.append(f"{key} = {_toml(val)}{nl}")
+    if pending:
+        if top and not lines[top - 1].endswith("\n"):
+            lines[top - 1] += nl
+        lines[top:top] = pending
+    out = "".join(lines)
+    try:
+        got = tomllib.loads(out)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"{p}: {e}") from None
+    if any(got.get(k) != v for k, v in new.items()):
+        raise ValueError(f"{p}: an entry is not on a line of its own")
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(out)
+    os.replace(tmp, p)
+    return p

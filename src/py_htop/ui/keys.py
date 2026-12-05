@@ -160,6 +160,23 @@ def _fold(app: "App", how: str) -> None:
             st.folded.discard(sel.pid)
 
 
+def _save_files(app: "App", whole_table: bool) -> None:
+    """w: the screen as shown (.txt .ans); W: the whole process table (.json .csv)."""
+    from py_htop.ui import shots
+    try:
+        app.state.message = shots.message((shots.snapshot if whole_table else shots.screenshot)(app))
+    except (OSError, ValueError) as e:
+        app.state.message = t("msg.save_failed", detail=str(e))
+
+
+def _save_settings(app: "App") -> None:
+    from py_htop.ui import settings
+    try:
+        app.state.message = t("msg.settings_saved", path=settings.save(app))
+    except (OSError, ValueError) as e:
+        app.state.message = t("msg.save_failed", detail=str(e))
+
+
 # -- modes -----------------------------------------------------------------------------------
 def _list(app: "App", ev: Key) -> None:
     st, k = app.state, ev.key
@@ -227,6 +244,14 @@ def _list(app: "App", ev: Key) -> None:
         st.mode = "help"
     elif k in ("D", "f12"):
         st.overlay = not st.overlay
+    elif k == "Z":                         # htop 3: freeze the list and the meters
+        st.paused = not st.paused
+        if not st.paused:
+            app._collect()                 # resume with a fresh collection at once
+    elif k in ("w", "W"):
+        _save_files(app, k == "W")
+    elif k == "Y":
+        _save_settings(app)
     elif k == "esc":
         pass                               # clears the message (above), as htop
 
