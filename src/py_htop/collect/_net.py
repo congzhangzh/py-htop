@@ -5,6 +5,8 @@ Both give (rx_bytes, tx_bytes) or None where the OS gives nothing.
 """
 from __future__ import annotations
 
+import time
+
 
 def parse_proc_net_dev(data: bytes) -> tuple[int, int] | None:
     """/proc/net/dev: two header lines, then `name: rx_bytes rx_packets ... (8 fields) tx_bytes ...`.
@@ -39,3 +41,21 @@ def psutil_totals() -> tuple[int, int] | None:
         return (rx, tx) if nics else None
     except Exception:
         return None
+
+
+EVERY = 1.0          # seconds between two reads of psutil's counters
+_last: tuple[tuple[int, int] | None, float] | None = None
+
+
+def psutil_totals_cached(read=psutil_totals, now=time.monotonic) -> tuple[tuple[int, int] | None, float]:
+    """(psutil_totals(), when it was read), read at most once per EVERY seconds.
+
+    One psutil.net_io_counters(pernic=True) costs ~2.4 ms on Windows (CI's bench gate: the
+    collector's lead over psutil fell from 423x to 59x when it ran on every refresh). The app
+    refreshes every 1.5 s, so a read per second keeps the meter right and the collector fast;
+    collect.rates divides by the time between the two reads, not between the two snapshots."""
+    global _last
+    t = now()
+    if _last is None or t - _last[1] >= EVERY:
+        _last = (read(), t)
+    return _last

@@ -84,8 +84,12 @@ def rates(prev: Snapshot | None, cur: Snapshot) -> None:
         return
     a, b = prev.system, cur.system
     if a.net_ok and b.net_ok:                 # a counter that went down (an interface left): 0
-        b.net_rx_rate = max(0, b.net_rx - a.net_rx) / dt
-        b.net_tx_rate = max(0, b.net_tx - a.net_tx) / dt
+        nd = b.net_at - a.net_at if a.net_at and b.net_at else dt
+        if nd > 0:
+            b.net_rx_rate = max(0, b.net_rx - a.net_rx) / nd
+            b.net_tx_rate = max(0, b.net_tx - a.net_tx) / nd
+        else:                                 # the same (throttled) read: keep the last rates
+            b.net_rx_rate, b.net_tx_rate = a.net_rx_rate, a.net_tx_rate
     before = {(p.pid, p.start_time): p.cpu_time for p in prev.procs}
     for p in cur.procs:
         t0 = before.get((p.pid, p.start_time))

@@ -7,7 +7,7 @@ import time
 
 import psutil
 
-from py_htop.collect._net import psutil_totals
+from py_htop.collect._net import psutil_totals_cached
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
@@ -48,14 +48,14 @@ class PsutilCollector:
             load = psutil.getloadavg() if hasattr(psutil, "getloadavg") else None
         except OSError:
             load = None
-        net = psutil_totals()
+        net, net_at = psutil_totals_cached()
         system = SystemInfo(
             cpu_pct=psutil.cpu_percent(percpu=True), mem_total=vm.total,
             mem_used=vm.total - vm.available, swap_total=sw.total, swap_used=sw.used,
             load=load, uptime=time.time() - psutil.boot_time(), tasks=len(procs),
             threads=sum(p.threads for p in procs),
             running=sum(p.state == "R" for p in procs),
-            net_rx=net[0] if net else 0, net_tx=net[1] if net else 0, net_ok=net is not None)
+            net_rx=net[0] if net else 0, net_tx=net[1] if net else 0, net_ok=net is not None, net_at=net_at)
         return Snapshot(procs, system, time.monotonic(),
                         (time.perf_counter() - t0) * 1000, self.name)
 
