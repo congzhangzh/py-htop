@@ -61,6 +61,7 @@ def _add(root, pid, nthreads, tasks=()):
         (t / "stat").write_bytes(_stat(tid, name, state, ut, st, prio, nthreads))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the Linux collector needs pwd")
 def test_linux_threads_from_task_stat_and_none_while_off(tmp_path, monkeypatch):
     linux, root = _fake_proc(tmp_path, monkeypatch)
     _add(root, 10, 3, [(10, "main", "S", 100, 50, 20), (11, "we) (ird", "R", 7, 3, 19),
@@ -88,6 +89,7 @@ def test_linux_threads_from_task_stat_and_none_while_off(tmp_path, monkeypatch):
     col.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the Linux collector needs pwd")
 def test_linux_a_task_dir_we_may_not_list_is_no_rows_and_no_error(tmp_path, monkeypatch):
     if os.geteuid() == 0:
         pytest.skip("root lists anything")
