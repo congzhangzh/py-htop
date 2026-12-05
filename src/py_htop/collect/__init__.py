@@ -11,7 +11,10 @@ A collector:
 - never blocks a refresh on per-process extras (user, command line): it leaves them None and
   fills them later (on Windows they cost ~15 ms a process through psutil; spike v2);
 - leaves Proc.cpu_pct at 0: rates() computes it from two snapshots;
-- sets Proc.denied where the OS refused the numbers (macOS: other users' processes).
+- sets Proc.denied where the OS refused the numbers (macOS: other users' processes);
+- reads user threads (Proc.thread_list) only while `want_threads` is True (the app sets it when
+  H is on): nothing is read, and no time is spent, otherwise. A process with one thread, and one
+  whose threads the OS refuses, keep thread_list None.
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ __all__ = ["Collector", "Proc", "Snapshot", "SystemInfo", "default_collector", "
 
 class Collector(Protocol):
     name: str
+    want_threads: bool
 
     def collect(self) -> Snapshot: ...
 
@@ -105,6 +109,11 @@ def rates(prev: Snapshot | None, cur: Snapshot) -> None:
     for p in cur.procs:
         o = before.get((p.pid, p.start_time))
         if o is not None:
+            if p.thread_list and o.thread_list:       # a thread by its tid; a new one starts at 0
+                was = {th.tid: th.cpu_time for th in o.thread_list}
+                for th in p.thread_list:
+                    if th.tid in was:
+                        th.cpu_pct = max(0.0, (th.cpu_time - was[th.tid]) / dt * 100.0)
             p.cpu_pct = max(0.0, (p.cpu_time - o.cpu_time) / dt * 100.0)
             if p.io_read is not None and o.io_read is not None:    # a counter that went down: 0
                 p.io_read_rate = max(0, p.io_read - o.io_read) / dt

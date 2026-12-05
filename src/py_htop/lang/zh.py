@@ -61,4 +61,8 @@ CATALOG = {
     "help.tabs": "切换标签页：进程、I/O、网络（也可点击名称）",
     "key.pause": "暂停", "key.resume": "继续",
     "key.save_info": "保存信息", "key.save_view": "保存视图", "key.stats": "统计",
+    "help.threads": "在进程下显示或隐藏用户线程（仅进程页）",
+    "foot.thread_proc": "[线程：作用于进程 {pid}]",
+    "foot.thread_na": "[线程：无法读取]",
+    "msg.threads_tab": "线程只在“进程”页：按 Tab 切换过去",
 }

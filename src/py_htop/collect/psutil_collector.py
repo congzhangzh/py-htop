@@ -9,7 +9,7 @@ import psutil
 
 from py_htop.collect._net import listing_cached, make_nics, pernic_cached, psutil_totals_cached
 from py_htop.collect.gpu import Gpus
-from py_htop.model import Proc, Snapshot, SystemInfo
+from py_htop.model import Proc, Snapshot, SystemInfo, Thread
 
 _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
           "memory_info", "cpu_times", "create_time"]
@@ -28,8 +28,20 @@ def _nice(v) -> int:
     return v
 
 
+def _threads(p) -> list[Thread] | None:
+    """Process.threads(): the id and the times (no state, priority or name); None where the OS
+    refuses (another user's process) or the process has gone."""
+    try:
+        got = p.threads()
+    except (psutil.Error, OSError, NotImplementedError):
+        return None
+    return sorted((Thread(th.id, "?", th.user_time + th.system_time) for th in got),
+                  key=lambda th: th.tid) or None
+
+
 class PsutilCollector:
     name = "psutil"
+    want_threads = False       # the app sets it while H shows the threads
 
     def __init__(self):
         self.gpus = Gpus()
@@ -50,6 +62,8 @@ class PsutilCollector:
                 start_time=i["create_time"] or 0.0,
                 denied=mem is None or cpu is None,
             ))
+            if self.want_threads and procs[-1].threads > 1:
+                procs[-1].thread_list = _threads(p)
             if _HAS_IO:
                 io = i.get("io_counters")
                 if io is not None:

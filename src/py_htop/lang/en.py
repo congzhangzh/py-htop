@@ -72,4 +72,8 @@ CATALOG = {
     "help.tabs": "switch the tab: Processes, I/O, Network (or click its name)",
     "key.pause": "Pause", "key.resume": "Resume",
     "key.save_info": "Save Info", "key.save_view": "Save View", "key.stats": "Stats",
+    "help.threads": "show or hide user threads under their process (Processes tab)",
+    "foot.thread_proc": "[thread: acts on PID {pid}]",
+    "foot.thread_na": "[threads: not readable]",
+    "msg.threads_tab": "Threads are on the Processes tab: press Tab to go there",
 }

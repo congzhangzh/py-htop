@@ -15,7 +15,7 @@ from py_htop.term.screen import Style
 from py_htop.term.text import fit, width
 from py_htop.ui import listing
 from py_htop.ui.columns import (ALL_BY_KEY, COLUMNS, DENIED_COLS, IO_COLUMNS, NIC_COLUMNS,
-                                pid_width)
+                                pct, pid_width, time_plus)
 from py_htop.ui.columns import width as col_width
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ TABS = (("processes", "tab.processes"), ("io", "tab.io"), ("network", "tab.netwo
 
 HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"), ("Tab", "help.tabs"),
         ("← → ^A ^E", "help.hscroll"), ("Space", "help.tag"), ("U", "help.untag"),
-        ("F3 /", "help.search"), ("F4 \\", "help.filter"), ("F5 t", "help.tree"),
+        ("F3 /", "help.search"), ("F4 \\", "help.filter"), ("F5 t", "help.tree"), ("H", "help.threads"),
         ("- + *", "help.fold"), ("F6 < >", "help.sort"), ("P M T N", "help.sort_keys"),
         ("I", "help.invert"), ("F", "help.follow"), ("u", "help.user"), ("F7 ]  F8 [", "help.nice"),
         ("F9 k", "help.kill"), ("a", "help.affinity"), ("Z", "help.pause"),
@@ -404,8 +404,44 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
     s.put(x, y, fit(cmd, w), style)
 
 
+THREAD = Style(fg=GREEN)         # htop paints user threads green
+_THREAD_CELLS = {"pid": lambda r: str(r.thread.tid), "pri": lambda r: str(r.thread.priority),
+                 "s": lambda r: r.thread.state[:1], "cpu": lambda r: pct(r.thread.cpu_pct),
+                 "time": lambda r: time_plus(r.thread.cpu_time)}
+
+
+def _thread_row(app: "App", y: int, r, selected: bool) -> None:
+    """A thread under its process: TID in the PID column, its state, CPU %, TIME+ and priority; the
+    cells a thread has no value for are blank, the Command cell holds its name and why it waits."""
+    s, st = app.screen, app.state
+    tagged = r.pid in st.tagged
+    base = SEL if selected else TAG if tagged else THREAD
+    if selected:
+        s.put(0, y, " " * s.cols, SEL)
+    x = -st.hscroll
+    for c in active(st, app.snap):
+        if c.key == "command":
+            break
+        cell = _THREAD_CELLS.get(c.key)
+        text = cell(r) if cell else ""
+        style = base
+        if c.key == "s" and not selected and not tagged:
+            style = STATE.get(text, base)
+        cw = col_width(c, app.pid_cells)
+        s.put(x, y, fit(text, cw, c.align), style)
+        s.put(x + cw, y, " ", base)
+        x += cw + 1
+    app.layout["cmd_x"] = x + st.hscroll
+    if "command" not in (st.columns or ("command",)):
+        return
+    s.put(x, y, fit(command_text(r, ""), max(s.cols - x, 0)), base)
+
+
 def command_text(p, prefix: str) -> str:
     """The Command cell's whole text (the tree prefix, then the command line or the name)."""
+    if isinstance(p, listing.ThreadRow):          # its own prefix, its name, why it waits
+        th = p.thread
+        return p.prefix + " ".join(x for x in (th.name, th.wait) if x)
     if p.cmdline is None:
         return prefix + p.name + " " + t("pending")
     return prefix + (p.cmdline or p.name)        # "": none to read (a kernel thread)
@@ -491,6 +527,18 @@ def io_reason(p) -> str:
     return t({"denied": "foot.io_denied", "n/a": "foot.io_na"}.get(p.io_why, "foot.io_na"))
 
 
+def thread_note(app: "App") -> str:
+    """With H on and a thread row selected: that F7 F8 F9 a act on its process; with a process whose
+    threads could not be read: that they could not."""
+    st = app.state
+    if st.tab != "processes" or not st.threads or not 0 <= st.selected < len(app.visible):
+        return ""
+    sel = app.visible[st.selected]
+    if isinstance(sel, listing.ThreadRow):
+        return t("foot.thread_proc", pid=sel.pid)
+    return t("foot.thread_na") if sel.thread_list is None and sel.threads > 1 else ""
+
+
 def _note(app: "App", reason: bool = True) -> str:
     """What is narrowing the list or missing from it, for the right of the F-key line (reason=False:
     without the selected row's I/O reason, which foot_plan keeps room for on its own)."""
@@ -529,8 +577,9 @@ def _footer(app: "App") -> None:
     app.layout["fkeys_y"] = y
     for k in range(nlines):
         s.put(0, y + k, " " * s.cols)
+    end = 0                                           # where the last bottom line's content ends
     if n2:
-        _button_bar(app, 0, s.rows - 1, _buttons(app)[:n2])
+        end = _button_bar(app, 0, s.rows - 1, _buttons(app)[:n2])
     if st.mode in ("search", "filter"):
         label = t("foot.search") if st.mode == "search" else t("foot.filter")
         text = st.search if st.mode == "search" else st.filter
@@ -551,8 +600,13 @@ def _footer(app: "App") -> None:
     x = _fkeys(app, y, FKEYS.get(mode, FKEYS["list"]))
     if n1:
         x = _button_bar(app, x + 1, y, _buttons(app)[:n1])
-    # what is narrowing the list, so a filtered view never looks like missing processes
-    note = _note(app)
+    if not n2:
+        end = x
+    # the thread note takes the room left on the last bottom line, only whole (never moves a button)
+    note = _note(app)                 # what is narrowing the list: a filtered view never looks like missing processes
+    tn = thread_note(app)
+    if tn and (n2 or not note) and s.cols - width(tn) > end:
+        s.put(s.cols - width(tn), s.rows - 1, tn, TAG)
     if note and x < s.cols - 2:
         s.put(max(x + 1, s.cols - width(note)), y, fit(note, max(s.cols - x - 1, 0)), TAG)
 
@@ -666,7 +720,8 @@ def draw(app: "App") -> None:
     mem_total = snap.system.mem_total if snap else 0
     sort, reverse = sort_of(st)
     vis, prefix = listing.visible(snap.procs if snap else [], sort, reverse, st.filter,
-                                  st.user, st.tree, st.folded, mem_total)
+                                  st.user, st.tree, st.folded, mem_total,
+                                  st.threads and st.tab == "processes")
     app.visible = vis
     rows = max(s.rows - y - foot_plan(app)[0], 1)
     app.layout["list_y"], app.layout["list_rows"] = y, rows
@@ -687,7 +742,10 @@ def draw(app: "App") -> None:
     st.top = max(0, min(st.top, max(len(vis) - rows, 0)))
     app.layout["prefix"] = prefix
     for i, p in enumerate(vis[st.top:st.top + rows]):
-        _row(app, y + i, p, prefix.get(p.pid, ""), st.top + i == st.selected, mem_total)
+        if isinstance(p, listing.ThreadRow):
+            _thread_row(app, y + i, p, st.top + i == st.selected)
+        else:
+            _row(app, y + i, p, prefix.get(p.pid, ""), st.top + i == st.selected, mem_total)
     if st.mode in ("sort", "signal", "user", "affinity"):
         _menu(app, y - 1)
     _footer(app)

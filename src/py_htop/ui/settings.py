@@ -8,6 +8,7 @@ $XDG_CONFIG_HOME/py-htop/settings.toml (default ~/.config). It holds:
     sort = "cpu"         # a column key: pid user pri ni virt res s cpu mem time command
     reverse = true       # high to low
     tree = false
+    threads = false      # H: user threads under their process
     columns = ["pid", "user", "cpu", "command"]   # shown, in table order (default: all)
     tab = "io"           # the tab at start: processes, io or network (Tab cycles)
     shots_dir = "~/shots"   # where Save Info (w) puts its dated folders (default: the current directory)
@@ -79,7 +80,7 @@ def apply(app, data: dict) -> list[str]:
             st.reverse = BY_KEY[st.sort].numeric
         else:
             bad.append("sort")
-    for name in ("reverse", "tree"):
+    for name in ("reverse", "tree", "threads"):
         if name in data:
             if isinstance(data[name], bool):
                 setattr(st, name, data[name])
@@ -122,7 +123,7 @@ def save(app, env: dict[str, str] | None = None) -> str:
     st = app.state
     from py_htop.ui.view import shown
     new = {"delay": max(1, round(app.interval * 10)), "sort": st.sort, "reverse": st.reverse,
-           "tree": st.tree, "tab": st.tab, "columns": list(st.columns or tuple(c.key for c in shown(st, app.snap)))}
+           "tree": st.tree, "threads": st.threads, "tab": st.tab, "columns": list(st.columns or tuple(c.key for c in shown(st, app.snap)))}
     if app.shots_dir:
         new["shots_dir"] = app.shots_dir
     p = path(env)

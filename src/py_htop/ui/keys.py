@@ -82,7 +82,7 @@ def _printable(ev: Key) -> str:
 
 TAB_ORDER = ("processes", "io", "network")
 # keys that act on the process list: ignored on the Network tab, with a note in the footer
-_PROCESS_KEYS = {"space", "U", "f3", "/", "f4", "\\", "f5", "t", "F", "-", "+", "=", "*", "f6",
+_PROCESS_KEYS = {"space", "H", "U", "f3", "/", "f4", "\\", "f5", "t", "F", "-", "+", "=", "*", "f6",
                  "<", ">", ".", "P", "M", "T", "N", "I", "u", "f7", "]", "f8", "[", "f9", "k", "a"}
 
 
@@ -92,6 +92,8 @@ def _go_tab(app: "App", tab: str) -> None:
         st.tab = tab
         st.follow = None
         st.hscroll = 0
+        if tab == "processes" and st.threads and not st.paused:
+            app._collect()                 # the threads were not read on the other tabs
 
 
 def _sort_names(st) -> tuple[str, str]:
@@ -163,7 +165,7 @@ def _search_from(app: "App", start: int) -> None:
     n = len(vis)
     for i in range(n):
         j = (start + i) % n
-        if listing.matches(vis[j], st.search):
+        if not isinstance(vis[j], listing.ThreadRow) and listing.matches(vis[j], st.search):
             _move(app, j)
             return
     st.message = t("msg.no_match", text=st.search)
@@ -250,6 +252,13 @@ def _list(app: "App", ev: Key) -> None:
         st.mode = "filter"
     elif k in ("f5", "t"):
         st.tree = not st.tree
+    elif k == "H":
+        if st.tab != "processes":
+            st.message = t("msg.threads_tab")
+        else:
+            st.threads = not st.threads
+            if st.threads and not st.paused:
+                app._collect()             # read the threads now, not at the next refresh
     elif k == "F":
         sel = _sel(app)
         st.follow = None if st.follow is not None or sel is None else sel.pid

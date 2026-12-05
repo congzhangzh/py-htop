@@ -31,6 +31,20 @@ class Proc:
     io_why: str = ""              # why io_read/io_write are None ("denied": another user's, "n/a": the OS has none)
     io_read_rate: float | None = None   # bytes/s, filled by collect.rates from two snapshots
     io_write_rate: float | None = None
+    thread_list: "list[Thread] | None" = None   # its user threads; None: not read (H is off, one thread,
+                                                # or the OS refused them)
+
+
+@dataclass(slots=True)
+class Thread:
+    """One user thread of a process, for the H view; read only while a collector's want_threads is on."""
+    tid: int
+    state: str = "?"             # one letter, as Proc.state: R S D Z T I
+    cpu_time: float = 0.0        # user + system, seconds
+    priority: int = 0
+    name: str = ""               # "" when the OS gives none (or it is not cheap to read: Windows)
+    cpu_pct: float = 0.0         # filled by collect.rates, like Proc.cpu_pct
+    wait: str = ""               # Windows: why a waiting thread waits ("W:UserReq"); "" elsewhere
 
 
 @dataclass(slots=True)
