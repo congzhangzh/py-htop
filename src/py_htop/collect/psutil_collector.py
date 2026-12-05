@@ -7,6 +7,7 @@ import time
 
 import psutil
 
+from py_htop.collect.gpu import Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
@@ -25,6 +26,9 @@ def _nice(v) -> int:
 
 class PsutilCollector:
     name = "psutil"
+
+    def __init__(self):
+        self.gpus = Gpus()
 
     def collect(self) -> Snapshot:
         t0 = time.perf_counter()
@@ -53,8 +57,9 @@ class PsutilCollector:
             load=load, uptime=time.time() - psutil.boot_time(), tasks=len(procs),
             threads=sum(p.threads for p in procs),
             running=sum(p.state == "R" for p in procs))
+        self.gpus.fill(procs, system)
         return Snapshot(procs, system, time.monotonic(),
                         (time.perf_counter() - t0) * 1000, self.name)
 
     def close(self) -> None:
-        pass
+        self.gpus.close()

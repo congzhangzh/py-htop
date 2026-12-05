@@ -21,6 +21,9 @@ every area at once. Each area's tests run headless (no terminal) on every OS.
   1.0 ms for 662, Windows `NtQuerySystemInformation` 6.3 ms for 343, against psutil's 30 ms to 8.8 s.
   Per-process extras (user, command line) are never in the refresh's path: cached by
   `(pid, start time)`, looked up off the refresh (on Windows through psutil they cost ~15 ms each).
+  GPU data is optional (`collect/gpu.py`): `SystemInfo.gpus` (a `Gpu` per GPU: name, vendor, util %, memory; empty
+  when there is none) and `Proc.gpu_pct` (None = unknown; macOS has none per process). A missing GPU, driver,
+  library or permission gives nothing, never an error; `PY_HTOP_NO_GPU=1` turns it off.
   `rates(prev, cur)` fills CPU %; collectors don't. `fake` is the stand-in (`--fake`, `PY_HTOP_FAKE_N`).
 - **ops**: every operation returns `Result(pid, ok, reason, detail)`, never raises on a refusal;
   `Reason` values are i18n keys (`ops.*`). `FakeOps` refuses pids divisible by 7 as another user's.

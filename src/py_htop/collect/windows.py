@@ -24,6 +24,7 @@ import sys
 import time
 
 from py_htop.collect._extras import Extras
+from py_htop.collect.gpu import Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 from py_htop.ops import WIN_CLASS_NICE
 
@@ -149,6 +150,7 @@ class WindowsCollector:
         self._sids: dict[bytes, str] = {}
         self._prev_cpu: list[tuple[int, int]] | None = None
         self.extras = Extras(self._lookup, budget_ms=budget_ms, thread=extras_thread)
+        self.gpus = Gpus()
 
     # -- the kernel's tables ---------------------------------------------------------------
     def _query(self, cls: int, buf_attr: str, exact: bool = False) -> tuple[memoryview, int, int]:
@@ -224,6 +226,7 @@ class WindowsCollector:
         extras.seen(keys)
         system = self._meters()
         system.tasks, system.threads, system.running = len(procs), threads_total, running
+        self.gpus.fill(procs, system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 
@@ -337,3 +340,4 @@ class WindowsCollector:
 
     def close(self) -> None:
         self.extras.close()
+        self.gpus.close()
