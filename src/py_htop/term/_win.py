@@ -19,6 +19,9 @@ ENABLE_WRAP_AT_EOL_OUTPUT = 0x0002
 ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
 DISABLE_NEWLINE_AUTO_RETURN = 0x0008
 KEY_EVENT, WINDOW_BUFFER_SIZE_EVENT = 0x0001, 0x0004
+# keys that only modify: ConPTY wraps a char it types with their presses (Shift down, 'A', Shift up),
+# each a record whose char is zero (VK_SHIFT CONTROL MENU CAPITAL, L/R WIN, NUMLOCK SCROLL, L/R SHIFT CONTROL MENU)
+_MODIFIER_VKS = frozenset({0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0x90, 0x91, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5})
 WAIT_OBJECT_0 = 0
 CP_UTF8 = 65001
 
@@ -41,6 +44,19 @@ class KEY_EVENT_RECORD(ctypes.Structure):
     _fields_ = [("bKeyDown", wintypes.BOOL), ("wRepeatCount", wintypes.WORD),
                 ("wVirtualKeyCode", wintypes.WORD), ("wVirtualScanCode", wintypes.WORD),
                 ("UnicodeChar", wintypes.WCHAR), ("dwControlKeyState", wintypes.DWORD)]
+
+
+def key_text(ke: KEY_EVENT_RECORD) -> str:
+    """The text one key record adds to the input: its char on a key-down, repeated. A modifier
+    key's own press has a zero char (a ctypes WCHAR reads as '\x00', which is truthy): nothing.
+    A zero char from any other key is a real NUL (Ctrl+Space, Ctrl+@: vk '2' with Ctrl) and is
+    kept, as a POSIX terminal sends it."""
+    if not ke.bKeyDown:
+        return ""
+    c = ke.UnicodeChar
+    if c == "\x00" and ke.wVirtualKeyCode in _MODIFIER_VKS:
+        return ""
+    return c * max(1, ke.wRepeatCount)
 
 
 class _EVENT(ctypes.Union):
@@ -159,9 +175,9 @@ class WinBackend:
         self._surrogate = ""
         for r in recs[:got.value]:
             if r.EventType == KEY_EVENT:
-                ke = r.Event.KeyEvent
-                if ke.bKeyDown and ke.UnicodeChar:
-                    units.append(ke.UnicodeChar * max(1, ke.wRepeatCount))
+                t = key_text(r.Event.KeyEvent)
+                if t:
+                    units.append(t)
             elif r.EventType == WINDOW_BUFFER_SIZE_EVENT:
                 self._resize = True
         s = "".join(units)
