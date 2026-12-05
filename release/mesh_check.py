@@ -12,8 +12,11 @@ so, and N's rows go up by PID); a tagged row survives a refresh; F9 on a child t
 started ends it; F9 on a process it may not touch (PID 1 on POSIX, not run as root; the
 System process, PID 4, on Windows) puts the reason in the footer and the app goes on;
 the timings show collect and draw ms; q ends it and its channel is gone.
-Safety: F9 is only ever sent with `select <pid>` in the same request (the row cannot move in
-between) and only while nothing is tagged, so it reaches exactly the pid named.
+Safety: F9 opens htop's signal menu, whose targets are fixed when it opens; it is only ever
+opened with `select <pid>` in the same request (the row cannot move in between) and only
+while nothing is tagged, and Enter is pressed only when the state shows that menu open on
+that pid alone (the IPC's menu_targets): so the signal reaches exactly the pid named. The
+default (the menu's first) is TERM on POSIX and End on Windows, checked by the exit code.
 Output: one JSON line of results. Exit 0 = every check passed, 1 = not.
 """
 import json
@@ -103,6 +106,26 @@ def tagged() -> list[int]:
     return ctl_json("state").get("tagged", [])
 
 
+def f9_enter(pid: int) -> str:
+    """F9 on exactly pid: open the signal menu on its row (one request), check the state shows
+    that menu, that row, nothing tagged; then Enter sends the menu's first signal. '' = sent."""
+    if tagged():
+        return "something is tagged: F9 would reach it"
+    err = ctl_ok("select", str(pid), "f9")
+    if err:
+        return f"select {pid} f9: {err}"
+    st = ctl_json("state")
+    # menu_targets, not selected_pid: the menu's targets are fixed when it opens, while a
+    # refresh may move the selected row to a neighbour meanwhile
+    if st.get("mode") != "signal" or st.get("menu_targets") != [pid] or st.get("tagged"):
+        ctl_ok("keys", "esc")
+        return (f"no signal menu on {pid}: mode {st.get('mode')!r}, "
+                f"targets {st.get('menu_targets')}, tagged {st.get('tagged')}")
+    if st.get("menu", 0) != 0:
+        ctl_ok("keys", "home")                    # the first signal: TERM / End
+    return ctl_ok("keys", "enter")
+
+
 def main() -> int:
     global SERVER_PID
     base_py = getattr(sys, "_base_executable", None) or sys.executable  # not a venv launcher
@@ -173,19 +196,20 @@ def main() -> int:
         after = tagged()
         check("tag survives refresh", first == after == [child.pid] and f1 > f0,
               f"{err} tagged {first} -> {after}, frames {f0} -> {f1}")
-        ctl_ok("select", str(child.pid), "space")    # untag
+        ctl_ok("select", str(child.pid), "space")    # untag (Space also moves down a row)
         check("untagged", tagged() == [], fatal=True)
 
         # -- F9 on our own child ends it -----------------------------------------------------
-        err = ctl_ok("select", str(child.pid), "f9")
+        err = f9_enter(child.pid)
         try:
             code = child.wait(15)
             ended = True
         except subprocess.TimeoutExpired:
             code, ended = None, False
         msg = ctl_json("state").get("message", "")
-        check("F9 ends own child", not err and ended and not msg,
-              f"{err} exit {code}; footer {msg!r}")
+        default_sig = code == (1 if WIN else -15)    # End's exit code 1 / killed by SIGTERM
+        check("F9 ends own child", not err and ended and not msg and default_sig,
+              f"{err} exit {code} (want {'1: End' if WIN else '-15: TERM'}); footer {msg!r}")
 
         # -- F9 on a process it may not touch: the reason, and the app goes on ----------------
         target = 4 if WIN else 1
@@ -193,7 +217,7 @@ def main() -> int:
             check("F9 refused with reason", True, "skipped: running as root, PID 1 would be hit")
         else:
             check("nothing tagged before refusal", tagged() == [], fatal=True)
-            err = ctl_ok("select", str(target), "f9")
+            err = f9_enter(target)
             st = ctl_json("state")
             msg = st.get("message", "")
             rows = screen()
@@ -211,7 +235,7 @@ def main() -> int:
               f"{tim.get('frames')} frames, {tim.get('collector')}")
 
         # -- q ends it, the channel goes with it ---------------------------------------------
-        err = ctl_ok("keys", "q")
+        err = ctl_ok("keys", "esc", "q")             # Esc: q only closes an open menu
         try:
             rc = server.wait(30)
         except subprocess.TimeoutExpired:
@@ -231,7 +255,7 @@ def main() -> int:
         if server.poll() is None:
             if SERVER_PID:
                 try:
-                    ctl("keys", "q", timeout=15)
+                    ctl("keys", "esc", "q", timeout=15)
                 except Exception:
                     pass
             try:

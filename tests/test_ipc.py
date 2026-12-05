@@ -227,6 +227,7 @@ def test_ctl_drives_a_headless_py_htop(chan_dir, capsys):
 
 
 def test_select_by_pid_then_keys_in_one_step(chan_dir):
+    """select + keys in one poll: F9 (the signal menu) and Enter reach exactly that pid."""
     app = make_app()
     ops = app.ops
     with ipc.serve(app) as server:
@@ -235,12 +236,16 @@ def test_select_by_pid_then_keys_in_one_step(chan_dir):
                 c.request({"cmd": "keys", "keys": ["N"]})
                 miss = c.request({"cmd": "keys", "select": 999999, "keys": ["f9"]})
                 bad = c.request({"cmd": "keys", "select": "12", "keys": []})
-                ok = c.request({"cmd": "keys", "select": 12, "keys": ["space", "f9"]})
-                return miss, bad, ok, c.request({"cmd": "state"})
-        miss, bad, ok, st = drive(app, server, client)
-    assert "error" in miss and "error" in bad and ok == {"ok": True, "n": 2}
-    assert st["selected_pid"] == 12 and st["tagged"] == [12]
-    assert [e for e in ops.log if e[0] == "send"] == [("send", 12, 15)]   # f9 hit 12 only
+                menu = c.request({"cmd": "keys", "select": 12, "keys": ["f9"]})
+                open_st = c.request({"cmd": "state"})
+                ok = c.request({"cmd": "keys", "keys": ["enter"]})
+                return miss, bad, menu, open_st, ok, c.request({"cmd": "state"})
+        miss, bad, menu, open_st, ok, st = drive(app, server, client)
+    assert "error" in miss and "error" in bad and menu == ok == {"ok": True, "n": 1}
+    assert open_st["mode"] == "signal" and open_st["menu_targets"] == [12]
+    assert st["mode"] == "list" and st["menu_targets"] == []
+    assert st["selected_pid"] == 12 and st["tagged"] == []
+    assert [e for e in ops.log if e[0] == "send"] == [("send", 12, 15)]   # hit 12 only
 
 
 def test_close_leaves_no_thread(chan_dir):
