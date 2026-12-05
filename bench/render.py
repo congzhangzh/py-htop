@@ -13,7 +13,8 @@ Three kinds of frame, each the median over --frames:
      "procs": 1000, "changed": {"bytes": 3361, "present_ms": 1.2}, "unchanged": {"bytes": 0,
      "present_ms": 0.3}, "full": {"bytes": 4755, "present_ms": 1.9}, "draw_ms": 1.4}
 
-Bytes are exact and the same on every machine for one commit (they move when the view changes);
+Bytes are exact and the same on every machine for one commit (they move when the view changes;
+the PID column is pinned to 7 digits, as a Linux pid_max of 4194304 gives);
 times are this machine's. With --label the result is kept as
 bench/results/render-<label>-<YYYYMMDD-HHMM>.json (never over an existing file); add its row to
 bench/README.md. A CI job compares against the newest recorded run, relatively.
@@ -40,8 +41,13 @@ from py_htop.ops import FakeOps  # noqa: E402
 from py_htop.term.caps import MODERN  # noqa: E402
 from py_htop.term.input import Key, ScriptedInput  # noqa: E402
 from py_htop.term.render import DiffRenderer  # noqa: E402
+from py_htop.ui import columns  # noqa: E402
 
 COLS, ROWS, PROCS = 200, 50, 1000
+# The PID column is as wide as this OS's widest pid (Linux pid_max: 7 digits here, macOS and
+# Windows 5): pinned, so one commit draws the same screen, and writes the same bytes, everywhere.
+PID_DIGITS = 7
+columns.os_pid_digits = lambda: PID_DIGITS
 
 
 def measure(frames: int) -> dict:

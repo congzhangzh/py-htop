@@ -246,6 +246,21 @@ def test_diff_renderer_converges(seed, caps):
         check(sim, scr, caps)
 
 
+def test_vtsim_ech():
+    """ECH (CSI n X) erases n cells with the current SGR, keeps the cursor, stops at the edge,
+    and a wide char cut in half becomes a space on its other half."""
+    sim = VTSim(8, 2)
+    sim.feed("abcdefgh\x1b[2;1H中文xy\x1b[1;3H\x1b[31m\x1b[3X")
+    assert sim.chars[0] == list("ab   fgh") and (sim.y, sim.x) == (0, 2)
+    assert sim.sgr[0][2:5] == ["\x1b[31m"] * 3 and sim.sgr[0][5] == "\x1b[0m"
+    sim.feed("\x1b[0m\x1b[1;7H\x1b[9X")                # past the edge: up to the last column
+    assert sim.chars[0] == list("ab   f  ")
+    sim.feed("\x1b[2;2H\x1b[2X")                       # cells 1-2: the tail of 中, the head of 文
+    assert sim.chars[1] == list("    xy  ")
+    sim.feed("\x1b[2;1H中\x1b[2;1H\x1b[1X")            # the head of 中 only: its tail goes too
+    assert sim.chars[1] == list("    xy  ") and (sim.y, sim.x) == (1, 0)
+
+
 def test_diff_renderer_writes_little():
     out = io.BytesIO()
     r = DiffRenderer(out, MODERN)
