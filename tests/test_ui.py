@@ -100,6 +100,9 @@ def test_formats_as_htop():
     assert columns.time_plus(61.5) == "1:01.50" and columns.time_plus(3 * 3600 + 5) == "3h00:05"
     assert columns.time_plus(150 * 3600) == "150h"
     assert columns.pct(12.34) == "12.3" and columns.pct(250.0) == "250"
+    assert columns.short_user("NT AUTHORITY\\SYSTEM") == "SYSTEM" and columns.short_user(None) == ""
+    from py_htop.ui.view import human
+    assert human(0) == "0K" and human(5.71 * (1 << 30)) == "5.71G"
 
 
 # -- keys ------------------------------------------------------------------------------------

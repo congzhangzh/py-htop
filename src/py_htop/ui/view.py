@@ -60,7 +60,10 @@ HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"), ("Space", "help.tag"), ("U"
 
 
 def human(b: float) -> str:
-    """A meter's number, htop's way: three significant digits and a unit (742M, 5.71G, 15.5G)."""
+    """A meter's number, htop's way: three significant digits and a unit (742M, 5.71G, 15.5G);
+    nothing at all is 0K."""
+    if b <= 0:
+        return "0K"
     for unit in ("K", "M", "G", "T", "P"):
         b /= 1024
         if b < 1000 or unit == "P":
@@ -108,13 +111,14 @@ def _header(app: "App") -> int:
     max_rows = max(1, (s.rows - 6) // 3)
     per = max(1, math.ceil(n / (2 * max_rows)))
     rows_l = math.ceil(math.ceil(n / 2) / per) if n else 0
-    lw = max(3, len(str(n - 1)) if n else 1, width(t("hdr.mem")), width(t("hdr.swp")))
+    lc = max(3, len(str(n - 1)) if n else 1)                     # the cores' labels
+    lw = max(3, width(t("hdr.mem")), width(t("hdr.swp")))        # Mem and Swp (メモリ: 6 cells)
     left_n = math.ceil(n / 2)
     for i, c in enumerate(cores):
         side, j = (0, i) if i < left_n else (1, i - left_n)
         row, k = divmod(j, per)
         bw = (half - 1) // per
-        _bar(app, side * half + k * bw, row, str(i), lw if per == 1 else len(str(n - 1)),
+        _bar(app, side * half + k * bw, row, str(i), lc if per == 1 else len(str(n - 1)),
              c / 100.0, bw - 1, f"{c:.1f}%")
     y = rows_l
     mem_text = f"{human(sysi.mem_used)}/{human(sysi.mem_total)}"
@@ -187,7 +191,7 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
         cmd = prefix + p.name + " " + t("pending")
         style = base if selected or tagged else DIM
     else:
-        cmd = prefix + p.cmdline
+        cmd = prefix + (p.cmdline or p.name)      # "": none to read (a kernel thread)
         style = base
     s.put(x, y, fit(cmd, w), style)
 

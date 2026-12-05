@@ -40,6 +40,12 @@ def time_plus(sec: float) -> str:
     return f"{h}h"
 
 
+def short_user(user: str | None) -> str:
+    """The name without a Windows domain ("NT AUTHORITY\\SYSTEM" -> "SYSTEM", "PC\\me" -> "me"),
+    so nine cells show the name itself; the menu and the filter keep the full one."""
+    return (user or "").rpartition("\\")[2]
+
+
 def pct(v: float) -> str:
     """CPU% / MEM%: one decimal below 100, none above (htop)."""
     return f"{v:.1f}" if v < 99.95 else f"{v:.0f}"
@@ -62,8 +68,8 @@ def _mem_pct(p: Proc, total: int) -> float:
 
 COLUMNS: list[Column] = [
     Column("pid", "col.pid", 7, ">", lambda p, _: str(p.pid), lambda p, _: p.pid, numeric=False),
-    Column("user", "col.user", 9, "<", lambda p, _: p.user or "", lambda p, _: p.user or "",
-           numeric=False),
+    Column("user", "col.user", 9, "<", lambda p, _: short_user(p.user),
+           lambda p, _: p.user or "", numeric=False),
     Column("pri", "col.pri", 3, ">", lambda p, _: str(p.priority), lambda p, _: p.priority),
     Column("ni", "col.ni", 3, ">", lambda p, _: str(p.nice), lambda p, _: p.nice),
     Column("virt", "col.virt", 6, ">", lambda p, _: mem(p.vms), lambda p, _: p.vms),
