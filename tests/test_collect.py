@@ -276,3 +276,32 @@ def test_network_rates_from_two_snapshots():
     c = Snapshot([], SystemInfo(), 14.0)
     rates(b, c)
     assert c.system.net_rx_rate == 0.0                                       # no data: no rate
+
+
+def test_network_counters_are_read_at_most_once_a_second_and_rated_by_read_time():
+    """psutil's counters cost ~2.4 ms on Windows: read at most once per second; the rate divides by
+    the time between reads, and a refresh that got the same read keeps the last rate (never 0)."""
+    from py_htop.collect import _net, rates
+    from py_htop.model import Snapshot, SystemInfo
+    clock, reads = [100.0], []
+    def read():
+        reads.append(clock[0])
+        return (int(clock[0] * 1000), int(clock[0] * 10))
+    _net._last = None
+    try:
+        got = [_net.psutil_totals_cached(read, lambda: clock[0])]
+        for step in (0.4, 0.4, 0.4):                       # 100.4 (cached), 100.8 (cached), 101.2 (read)
+            clock[0] += step
+            got.append(_net.psutil_totals_cached(read, lambda: clock[0]))
+    finally:
+        _net._last = None
+    assert len(reads) == 2 and reads[0] == 100.0 and abs(reads[1] - 101.2) < 1e-9
+    snaps = []
+    for i, ((rx, tx), at) in enumerate(got):
+        s = SystemInfo(net_rx=rx, net_tx=tx, net_ok=True, net_at=at)
+        snaps.append(Snapshot(procs=[], system=s, taken=100.0 + 0.4 * i))
+    for a, b in zip(snaps, snaps[1:]):
+        rates(a, b)
+    assert snaps[1].system.net_rx_rate == 0.0            # nothing measured yet: the same read
+    assert abs(snaps[3].system.net_rx_rate - 1000.0) < 1e-6   # 1200 bytes over the 1.2 s between reads
+    assert abs(snaps[3].system.net_tx_rate - 10.0) < 1e-6

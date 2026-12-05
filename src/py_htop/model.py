@@ -44,6 +44,8 @@ class SystemInfo:
     net_ok: bool = False         # the OS gave the counters: False, and the meter is not drawn
     net_rx_rate: float = 0.0     # bytes/s, filled by collect.rates from two snapshots
     net_tx_rate: float = 0.0
+    net_at: float = 0.0          # time.monotonic() of the counters' read when it can be older
+                                 # than the snapshot (psutil's, read at most once a second); 0: the snapshot's
 
 
 @dataclass(slots=True)
