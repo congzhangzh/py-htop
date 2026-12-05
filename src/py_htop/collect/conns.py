@@ -371,6 +371,7 @@ def psutil_conns(own_only_fallback: bool = True) -> tuple[list[Conn], str]:
     except (OSError, psutil.Error):
         return [], "none"
     out = []
+    seen = set()                            # a socket held on two descriptors (a dup, a fork) is one row
     me = os.getuid() if hasattr(os, "getuid") else None
     name = "net_connections" if hasattr(psutil.Process, "net_connections") else "connections"
     for pid in psutil.pids():
@@ -380,7 +381,8 @@ def psutil_conns(own_only_fallback: bool = True) -> tuple[list[Conn], str]:
                 continue
             for c in getattr(p, name)(kind="inet"):
                 row = _from_psutil(c, pid)
-                if row is not None:
+                if row is not None and (row.proto, row.laddr, row.lport, row.raddr, row.rport, pid) not in seen:
+                    seen.add((row.proto, row.laddr, row.lport, row.raddr, row.rport, pid))
                     out.append(row)
         except (psutil.Error, OSError):
             continue

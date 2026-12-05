@@ -159,7 +159,7 @@ def test_psutil_reader(monkeypatch):
             return namedtuple("u", "real")(1000 if self.pid == 10 else 0)
 
         def net_connections(self, kind="inet"):
-            return [table[0]]
+            return [table[0], table[0]]        # the same socket on two descriptors
 
     class Mod:
         pass
