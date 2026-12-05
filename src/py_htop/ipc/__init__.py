@@ -9,10 +9,12 @@ else ~/.cache/py-htop); on Windows a named pipe `\\\\.\\pipe\\py-htop-<user SID>
 lets in only this user, and no remote client. The protocol is in proto.py (JSON lines).
 
 Threads only move bytes: a listener thread accepts, one thread per client reads its lines and
-waits for the answer. Every answer is made by poll(), on the app's thread, so the app's state
-is never touched from two threads and a frame is never blocked: poll() takes what is queued
-and returns (a microsecond when nothing came). A client gets {"error": ...} when the app has
-not polled for ANSWER_WAIT seconds.
+waits for the answer. Every answer that reads the app's state or changes it (screen, state,
+keys, resize) is made by poll(), on the app's thread, so the state is never touched from two
+threads and a frame is never blocked: poll() takes what is queued and returns (a microsecond
+when nothing came). `hello` and `timings` only read plain numbers and are answered at once on
+the client's thread, so a slow frame (a cold collection) still shows as alive, with its
+timings. A client gets {"error": ...} when the app has not polled for ANSWER_WAIT seconds.
 """
 from __future__ import annotations
 
@@ -26,8 +28,9 @@ from typing import Any
 
 from py_htop.ipc.proto import MAX_LINE, Answerer, decode, encode
 
-ANSWER_WAIT = 10.0
+ANSWER_WAIT = 30.0                # a cold first collection on Windows takes > 10 s
 WIN = sys.platform == "win32"
+OFF_THREAD = ("hello", "timings")   # read only plain numbers: answered without the app's thread
 
 
 # -- where the channels are ---------------------------------------------------------------------
@@ -167,6 +170,7 @@ class Server:
         self._q: queue.SimpleQueue[_Req] = queue.SimpleQueue()
         self._waiting: list[_Req] = []
         self._conns: set = set()
+        self._threads: list[threading.Thread] = []   # the clients' threads, joined at close
         self._lock = threading.Lock()
         self._unsent = 0                  # answers made by poll(), not yet written by their thread
         self._sent = threading.Condition(self._lock)
@@ -214,6 +218,12 @@ class Server:
             conns = list(self._conns)
         for c in conns:
             c.close()
+        # join them, so no thread of ours outlives close() (a fork after it, e.g. a pty,
+        # would otherwise copy a threaded process): bounded, the accept loop wakes in 0.25 s
+        end = time.monotonic() + 1.5
+        for t in [self._t, *self._threads]:
+            if t is not threading.current_thread():
+                t.join(max(0.0, end - time.monotonic()))
 
     def __enter__(self) -> "Server":
         return self
@@ -238,8 +248,11 @@ class Server:
                 return
             with self._lock:
                 self._conns.add(c)
-            threading.Thread(target=self._serve_conn, args=(c,), name="py-htop-ipc-conn",
-                             daemon=True).start()
+            t = threading.Thread(target=self._serve_conn, args=(c,), name="py-htop-ipc-conn",
+                                 daemon=True)
+            with self._lock:
+                self._threads = [x for x in self._threads if x.is_alive()] + [t]
+            t.start()
 
     def _serve_conn(self, c) -> None:
         buf = b""
@@ -283,6 +296,8 @@ class Server:
             req = decode(line)
         except ValueError as e:
             return {"error": f"not JSON: {e}"}, False
+        if isinstance(req, dict) and req.get("cmd") in OFF_THREAD:
+            return self.answerer.answer(req), False
         r = _Req(req)
         self._q.put(r)
         if not r.done.wait(ANSWER_WAIT):

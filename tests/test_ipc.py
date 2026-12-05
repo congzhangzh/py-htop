@@ -140,7 +140,10 @@ def test_no_answer_when_not_polled(chan_dir, monkeypatch):
     with ipc.serve(app) as server:
         with ipc.Client(server.address, timeout=5) as c:
             got = c.request({"cmd": "state"})           # nobody calls poll()
+            hello = c.request({"cmd": "hello"})         # answered without the app's thread
+            tim = c.request({"cmd": "timings"})
     assert "did not answer" in got["error"]
+    assert hello["pid"] == os.getpid() and hello["frames"] == 0 and tim["frames"] == 0
 
 
 def test_poll_is_cheap_when_idle(chan_dir):
@@ -188,10 +191,11 @@ def test_pipe_is_owner_only():
     from py_htop.ipc import _win
     with ipc.serve(make_app()) as server:
         assert server.address == f"\\\\.\\pipe\\py-htop-{_win.my_sid()}-{os.getpid()}"
-        assert [c.pid for c in ipc.channels()] == [os.getpid()]
+        # only our own pid: another py-htop of this user may be running (a teammate's)
+        assert os.getpid() in [c.pid for c in ipc.channels()]
         with pytest.raises(OSError):                     # the name is taken: no second server
             _win.PipeListener(server.address)
-    assert ipc.channels() == []
+    assert os.getpid() not in [c.pid for c in ipc.channels()]
 
 
 def test_ctl_drives_a_headless_py_htop(chan_dir, capsys):
@@ -220,3 +224,32 @@ def test_ctl_drives_a_headless_py_htop(chan_dir, capsys):
             p.wait()
     assert ctl.main(["--pid", pid, "screen"]) == 2
     assert "no py-htop --ipc running" in capsys.readouterr().err
+
+
+def test_select_by_pid_then_keys_in_one_step(chan_dir):
+    app = make_app()
+    ops = app.ops
+    with ipc.serve(app) as server:
+        def client():
+            with ipc.Client(server.address) as c:
+                c.request({"cmd": "keys", "keys": ["N"]})
+                miss = c.request({"cmd": "keys", "select": 999999, "keys": ["f9"]})
+                bad = c.request({"cmd": "keys", "select": "12", "keys": []})
+                ok = c.request({"cmd": "keys", "select": 12, "keys": ["space", "f9"]})
+                return miss, bad, ok, c.request({"cmd": "state"})
+        miss, bad, ok, st = drive(app, server, client)
+    assert "error" in miss and "error" in bad and ok == {"ok": True, "n": 2}
+    assert st["selected_pid"] == 12 and st["tagged"] == [12]
+    assert [e for e in ops.log if e[0] == "send"] == [("send", 12, 15)]   # f9 hit 12 only
+
+
+def test_close_leaves_no_thread(chan_dir):
+    before = set(threading.enumerate())
+    app = make_app()
+    with ipc.serve(app) as server:
+        def client():
+            with ipc.Client(server.address) as c:
+                return c.request({"cmd": "state"})
+        drive(app, server, client)
+    left = [t.name for t in set(threading.enumerate()) - before if t.is_alive()]
+    assert not left, left

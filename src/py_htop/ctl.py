@@ -6,6 +6,9 @@ send keys. Owner: comp-ops.
     py-htop-ctl state | timings | hello JSON
     py-htop-ctl keys down down f9       keys: a name, a character, C-x (ctrl) M-x (alt) S-x (shift)
     py-htop-ctl type "firefox"          each character a key
+    py-htop-ctl select 1234 space f9    select the row of pid 1234, then the keys, in one step
+    py-htop-ctl headless 120x40 [--fake] [--seconds N] [--lang L]
+                                        run a py-htop with no terminal, served on its channel
     py-htop-ctl resize 100x30
     py-htop-ctl list                    this user's channels, the newest first
 It talks to the newest py-htop of this user unless --pid or --address says which.
@@ -32,9 +35,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--address", help="a socket path or pipe name")
     ap.add_argument("--timeout", type=float, default=15.0)
     ap.add_argument("cmd", choices=["screen", "state", "timings", "hello", "keys", "type",
-                                    "resize", "list"])
+                                    "select", "resize", "list"])
     ap.add_argument("args", nargs="*")
-    a = ap.parse_args(argv)
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["headless"]:                    # the server side, from any install form
+        from py_htop.ipc.__main__ import main as headless
+        rest = args[1:]
+        size = [rest.pop(0)] if rest and not rest[0].startswith("-") else []
+        return headless(["--headless", *size, *rest] if size else rest)
+    a = ap.parse_args(args)
     from py_htop import ipc
     if a.cmd == "list":
         for c in ipc.channels():
@@ -55,6 +64,11 @@ def main(argv: list[str] | None = None) -> int:
             print("py-htop-ctl: keys needs at least one key", file=sys.stderr)
             return 2
         req = {"cmd": "keys", "keys": a.args}
+    elif a.cmd == "select":
+        if not a.args or not a.args[0].isdigit():
+            print("py-htop-ctl: select PID [keys...]", file=sys.stderr)
+            return 2
+        req = {"cmd": "keys", "select": int(a.args[0]), "keys": a.args[1:]}
     elif a.cmd == "type":
         req = {"cmd": "keys", "keys": [ch for ch in " ".join(a.args)]}
     elif a.cmd == "resize":
@@ -77,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if a.cmd == "screen":
         sys.stdout.write("\n".join(got.get("rows", [])) + "\n")
-    elif a.cmd in ("keys", "type", "resize"):
+    elif a.cmd in ("keys", "type", "select", "resize"):
         pass
     else:
         _out(got)
