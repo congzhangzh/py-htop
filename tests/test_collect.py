@@ -1,0 +1,201 @@
+"""The collectors: this OS's own one against what we know of ourselves, the extras helper, and the
+parsers on fixed input (so each OS's parsing is tested on every OS)."""
+import getpass
+import shutil
+import os
+import struct
+import sys
+import threading
+import time
+
+import pytest
+
+from py_htop.collect import default_collector, own_name, rates
+from py_htop.collect._extras import Extras
+from py_htop.collect.macos import parse_procargs
+from py_htop.collect.windows import class_of_base, nice_of_base
+from py_htop.model import Proc, Snapshot, SystemInfo
+
+
+@pytest.fixture(scope="module")
+def own():
+    col = default_collector()
+    yield col
+    col.close()
+
+
+def test_default_is_this_os_own(own):
+    assert own.name == own_name()
+
+
+def test_own_collector_finds_us(own):
+    snap = own.collect()
+    own.extras.wait_idle(10.0)
+    snap = own.collect()
+    me = {p.pid: p for p in snap.procs}[os.getpid()]
+    assert me.ppid == os.getppid()
+    assert me.rss > 1 << 20 and me.threads >= 1 and not me.denied
+    assert abs(me.start_time - _psutil_start()) < 2.0
+    assert me.user is not None and me.user.lower() == getpass.getuser().lower()
+    assert me.cmdline and ("pytest" in me.cmdline or "python" in me.cmdline.lower())
+    assert all(p.cpu_pct == 0.0 for p in snap.procs)     # rates() fills it, not a collector
+    assert len({p.pid for p in snap.procs}) == len(snap.procs)
+    s = snap.system
+    assert s.mem_total > s.mem_used > 0 and s.cpu_pct and s.tasks == len(snap.procs)
+    assert s.uptime > 0 and s.threads >= s.tasks
+    assert (s.load is None) == (sys.platform == "win32")
+    assert all(0.0 <= c <= 100.0 for c in s.cpu_pct)
+
+
+def _psutil_start() -> float:
+    import psutil
+    return psutil.Process().create_time()
+
+
+def test_own_collector_cpu_moves(own):
+    a = own.collect()
+    end = time.perf_counter() + 0.3
+    while time.perf_counter() < end:
+        pass
+    b = own.collect()
+    rates(a, b)
+    me = {p.pid: p for p in b.procs}[os.getpid()]
+    assert me.cpu_pct > 20.0, me
+
+
+def test_own_collector_meets_the_budget(own):
+    """Generous: CI runners are slow and shared; the bench gate checks the real numbers."""
+    own.collect()
+    t = time.perf_counter()
+    snap = own.collect()
+    ms = (time.perf_counter() - t) * 1000
+    assert ms < 100 + 0.2 * len(snap.procs), ms
+
+
+# -- the extras helper --------------------------------------------------------------------
+def test_extras_inline_then_thread():
+    seen = []
+
+    def lookup(pid, key, hint):
+        seen.append((pid, threading.current_thread().name))
+        return (f"u{pid}", f"cmd {hint}")
+
+    ex = Extras(lookup, budget_ms=0.0, idle_exit=0.2)   # nothing inline: misses to the thread
+    d = ex.deadline()
+    assert ex.get(1, (1, 0), "a", d) is None and ex.get(2, (2, 0), "b", d) is None
+    assert ex.get(1, (1, 0), "a", d) is None  # queued once
+    ex.seen([(1, 0), (2, 0)])
+    assert ex.wait_idle(5.0)
+    assert ex.get(1, (1, 0), "a", ex.deadline()) == ("u1", "cmd a")
+    assert ex.background == 2 and ex.inline == 0
+    assert all(name == "py-htop-extras" for _, name in seen)
+    t0 = time.monotonic()
+    while ex._thread is not None and time.monotonic() - t0 < 5.0:   # idle: the thread ends
+        time.sleep(0.05)
+    assert ex._thread is None
+    assert ex.get(5, (5, 0), "e", ex.deadline()) is None             # and comes back for work
+    ex.seen([(5, 0)])
+    assert ex.wait_idle(5.0) and ex.get(5, (5, 0), "e", ex.deadline()) == ("u5", "cmd e")
+    ex.close()
+    assert ex._thread is None
+
+
+def test_extras_inline_budget_and_refusal_and_prune():
+    def lookup(pid, key, hint):
+        if pid == 3:
+            raise PermissionError("not yours")
+        return ("u", "c")
+
+    ex = Extras(lookup, budget_ms=1000.0, thread=False, prune_every=1)
+    d = ex.deadline()
+    assert ex.get(1, (1, 0), None, d) == ("u", "c")
+    assert ex.get(3, (3, 0), None, d) == ("?", "")    # a lookup that raises is a refusal
+    assert ex.inline == 2
+    ex.seen([(1, 0)])                                  # 3 is gone: pruned
+    assert (3, 0) not in ex._done and (1, 0) in ex._done
+
+
+def test_extras_without_thread_drains_at_seen():
+    ex = Extras(lambda pid, key, hint: ("u", "c"), budget_ms=0.0, thread=False)
+    assert ex.get(1, (1, 0), None, ex.deadline()) is None
+    ex.seen([(1, 0)])
+    assert ex.get(1, (1, 0), None, ex.deadline()) == ("u", "c")
+
+
+# -- the parsers, on fixed input ----------------------------------------------------------
+def test_windows_nice_of_base():
+    assert [nice_of_base(b) for b in (4, 6, 8, 10, 13, 24)] == [19, 10, 0, -5, -10, -20]
+    assert [class_of_base(b) for b in (4, 8, 9, 13, 15)] == [0x40, 0x20, 0x8000, 0x80, 0x100]
+
+
+def test_macos_procargs():
+    raw = struct.pack("<i", 3) + b"/bin/zsh\0\0\0\0" + b"-zsh\0-c\0echo hi\0HOME=/x\0"
+    assert parse_procargs(raw) == "-zsh -c echo hi"
+    assert parse_procargs(struct.pack("<i", 0) + b"/x\0\0") == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.pread")
+def test_linux_on_a_fake_proc(tmp_path, monkeypatch):
+    from py_htop.collect import linux
+    monkeypatch.setattr(linux, "available", lambda: True)
+    root = tmp_path / "proc"
+    root.mkdir()
+    (root / "stat").write_text("cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n"
+                               "cpu1 0 0 0 100 0 0 0 0 0 0\nbtime 1700000000\nprocs_running 2\n",
+                               encoding="utf-8")
+    (root / "meminfo").write_text("MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\n"
+                                  "SwapTotal: 50 kB\nSwapFree: 20 kB\n", encoding="utf-8")
+    (root / "loadavg").write_text("0.50 0.40 0.30 1/100 42\n", encoding="utf-8")
+    (root / "uptime").write_text("1234.5 999.0\n", encoding="utf-8")
+    (root / "self").mkdir()
+
+    def proc(pid, name, state="S", ppid=1, utime=100, start=500, uid=1000, cmd=b"a\0b c\0"):
+        d = root / str(pid)
+        d.mkdir(exist_ok=True)
+        rest = [state, ppid, 0, 0, 0, 0, 0, 0, 0, 0, 0, utime, 50, 0, 0, 20, -5, 3, 0, start,
+                4096000, 250]
+        (d / "stat").write_bytes(f"{pid} ({name}) ".encode() + " ".join(map(str, rest)).encode()
+                                 + b" 0 0\n")
+        (d / "status").write_bytes(b"Name:\tx\nUid:\t%d\t%d\t%d\t%d\n" % (uid, uid, uid, uid))
+        (d / "cmdline").write_bytes(cmd)
+
+    proc(1, "init", cmd=b"")                     # a kernel-thread-like: no command line
+    proc(42, "we) (ird name", state="R", ppid=1)  # a name with ") (" inside
+    col = linux.LinuxCollector(extras_thread=False, budget_ms=1000.0, proc=str(root))
+    snap = col.collect()
+    p = {q.pid: q for q in snap.procs}
+    assert set(p) == {1, 42}
+    w = p[42]
+    assert (w.name, w.state, w.ppid, w.nice, w.priority, w.threads) == ("we) (ird name", "R", 1,
+                                                                        -5, 20, 3)
+    hz = os.sysconf("SC_CLK_TCK")
+    assert w.cpu_time == pytest.approx(150 / hz) and w.start_time == pytest.approx(
+        1700000000 + 500 / hz)
+    assert w.rss == 250 * os.sysconf("SC_PAGE_SIZE") and w.vms == 4096000
+    assert w.cmdline == "a b c" and p[1].cmdline == ""     # "" once looked up, never None
+    s = snap.system
+    assert s.cpu_pct == [20.0, 0.0] and s.load == (0.5, 0.4, 0.3) and s.running == 2
+    assert (s.mem_total, s.mem_used, s.swap_total, s.swap_used) == (1024000, 614400, 51200,
+                                                                    30720)
+    assert s.uptime == 1234.5 and s.threads == 6
+    # the next refresh: 42 used CPU (its line changed), 1 did not (its parsed line is reused)
+    proc(42, "we) (ird name", state="R", ppid=1, utime=300)
+    snap2 = col.collect()
+    assert {q.pid: q for q in snap2.procs}[42].cpu_time == pytest.approx(350 / hz)
+    # 42 ends; the pid comes back as a new process: a new start time, a new lookup
+    shutil.rmtree(root / "42")                   # as /proc: the directory goes
+    snap3 = col.collect()
+    assert {q.pid for q in snap3.procs} == {1}
+    proc(42, "new", start=900, cmd=b"new\0")
+    snap4 = col.collect()
+    n = {q.pid: q for q in snap4.procs}[42]
+    assert (n.name, n.cmdline) == ("new", "new")
+    col.close()
+
+
+def test_rates_fill_cpu_pct():
+    a = Snapshot([Proc(1, 0, "x", cpu_time=1.0, start_time=5.0)], SystemInfo(), 10.0)
+    b = Snapshot([Proc(1, 0, "x", cpu_time=1.5, start_time=5.0),
+                  Proc(2, 0, "y", cpu_time=9.0, start_time=6.0)], SystemInfo(), 11.0)
+    rates(a, b)
+    assert b.procs[0].cpu_pct == pytest.approx(50.0) and b.procs[1].cpu_pct == 0.0

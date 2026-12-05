@@ -2,6 +2,7 @@
 kernel per process: 45 ms (Linux) to 3.5 s (Windows) a refresh in the spike. Owner: comp-collect."""
 from __future__ import annotations
 
+import sys
 import time
 
 import psutil
@@ -10,6 +11,16 @@ from py_htop.model import Proc, Snapshot, SystemInfo
 
 _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
           "memory_info", "cpu_times", "create_time"]
+
+
+def _nice(v) -> int:
+    """Unix: the nice itself; Windows: psutil's priority class (e.g. 32), on the nice scale."""
+    if not isinstance(v, int):
+        return 0
+    if sys.platform == "win32":
+        from py_htop.ops import WIN_CLASS_NICE
+        return WIN_CLASS_NICE.get(int(v), 0)
+    return v
 
 
 class PsutilCollector:
@@ -24,7 +35,7 @@ class PsutilCollector:
             procs.append(Proc(
                 pid=i["pid"], ppid=i["ppid"] or 0, name=i["name"] or "",
                 user=i["username"], state=(i["status"] or "?")[:1].upper(),
-                nice=i["nice"] if isinstance(i["nice"], int) else 0,
+                nice=_nice(i["nice"]),
                 threads=i["num_threads"] or 0,
                 rss=mem.rss if mem else 0, vms=mem.vms if mem else 0,
                 cpu_time=(cpu.user + cpu.system) if cpu else 0.0,
