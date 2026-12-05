@@ -7,12 +7,15 @@ import time
 
 import psutil
 
-from py_htop.collect._net import psutil_totals_cached
+from py_htop.collect._net import listing_cached, make_nics, pernic_cached, psutil_totals_cached
 from py_htop.collect.gpu import Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
           "memory_info", "cpu_times", "create_time"]
+_HAS_IO = hasattr(psutil.Process, "io_counters")   # not on macOS
+if _HAS_IO:
+    _ATTRS.append("io_counters")
 
 
 def _nice(v) -> int:
@@ -47,6 +50,14 @@ class PsutilCollector:
                 start_time=i["create_time"] or 0.0,
                 denied=mem is None or cpu is None,
             ))
+            if _HAS_IO:
+                io = i.get("io_counters")
+                if io is not None:
+                    procs[-1].io_read, procs[-1].io_write = io.read_bytes, io.write_bytes
+                else:
+                    procs[-1].io_why = "denied"
+            else:
+                procs[-1].io_why = "n/a"
         vm, sw = psutil.virtual_memory(), psutil.swap_memory()
         try:
             load = psutil.getloadavg() if hasattr(psutil, "getloadavg") else None
@@ -59,7 +70,8 @@ class PsutilCollector:
             load=load, uptime=time.time() - psutil.boot_time(), tasks=len(procs),
             threads=sum(p.threads for p in procs),
             running=sum(p.state == "R" for p in procs),
-            net_rx=net[0] if net else 0, net_tx=net[1] if net else 0, net_ok=net is not None, net_at=net_at)
+            net_rx=net[0] if net else 0, net_tx=net[1] if net else 0, net_ok=net is not None, net_at=net_at,
+            nics=make_nics(pernic_cached(), listing_cached()))
         self.gpus.fill(procs, system)
         return Snapshot(procs, system, time.monotonic(),
                         (time.perf_counter() - t0) * 1000, self.name)

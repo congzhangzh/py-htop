@@ -24,7 +24,7 @@ import sys
 import time
 
 from py_htop.collect._extras import Extras
-from py_htop.collect._net import psutil_totals_cached
+from py_htop.collect._net import listing_cached, make_nics, pernic_cached, psutil_totals_cached
 from py_htop.collect.gpu import Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 from py_htop.ops import WIN_CLASS_NICE
@@ -39,8 +39,10 @@ TOKEN_QUERY = 0x0008
 #  0 NextEntryOffset I, 4 NumberOfThreads I, 8..32 skipped, 32 CreateTime q, 40 UserTime q,
 # 48 KernelTime q, 56 ImageName (Length H, MaximumLength H, pad, Buffer Q), 72 BasePriority i,
 # 80 UniqueProcessId Q, 88 InheritedFromUniqueProcessId Q, 96 HandleCount I, 100 SessionId I,
-# 120 VirtualSize Q, 144 WorkingSetSize Q, 184 PagefileUsage Q, 200 PrivatePageCount Q
-_PROC = struct.Struct("<II24xqqqHH4xQi4xQQII16xQ16xQ32xQ8xQ")
+# 120 VirtualSize Q, 144 WorkingSetSize Q, 184 PagefileUsage Q, 200 PrivatePageCount Q,
+# 232 ReadTransferCount Q, 240 WriteTransferCount Q (the IO_COUNTERS at the record's end: bytes
+# read and written by the process, files, pipes and network alike; every process, no denial)
+_PROC = struct.Struct("<II24xqqqHH4xQi4xQQII16xQ16xQ32xQ8xQ24xQQ")
 _PROC_SIZE = 0x100
 # SYSTEM_THREAD_INFORMATION, 64-bit: ThreadState at 68, WaitReason at 72
 _THREAD = struct.Struct("<68xII4x")
@@ -189,7 +191,7 @@ class WindowsCollector:
         off = 0
         while True:
             (nxt, nthr, create, utime, ktime, nlen, _nmax, nbuf, basepri, pid, ppid,
-             _handles, _session, _vsize, ws, pagefile, _private) = unpack(mv, off)
+             _handles, _session, _vsize, ws, pagefile, _private, io_r, io_w) = unpack(mv, off)
             if pid == 0:   # the System Idle Process: not a process; its CPU time is every
                 if not nxt:  # core's idle time (4102 % in a frame), which the meters show already
                     break
@@ -216,7 +218,8 @@ class WindowsCollector:
             p = Proc(pid=pid, ppid=ppid, name=name, state=state, nice=nice_of_base(basepri),
                      priority=basepri, threads=nthr, rss=ws, vms=pagefile,
                      cpu_time=(utime + ktime) / 1e7,
-                     start_time=create / 1e7 - EPOCH_DIFF if create else 0.0)
+                     start_time=create / 1e7 - EPOCH_DIFF if create else 0.0,
+                     io_read=io_r, io_write=io_w)
             ex = extras.get(pid, key, None, deadline)
             if ex is not None:
                 p.user, p.cmdline = ex
@@ -279,11 +282,12 @@ class WindowsCollector:
         except OSError:
             pass
         net, net_at = psutil_totals_cached()
+        nics = make_nics(pernic_cached(), listing_cached())
         return SystemInfo(cpu_pct=pct, mem_total=m.ullTotalPhys,
                           mem_used=m.ullTotalPhys - m.ullAvailPhys, swap_total=swap_total,
                           swap_used=swap_used, load=None, uptime=self._tick() / 1000.0,
                           net_rx=net[0] if net else 0, net_tx=net[1] if net else 0,
-                          net_ok=net is not None, net_at=net_at)
+                          net_ok=net is not None, net_at=net_at, nics=nics)
 
     # -- the extras, off the refresh -------------------------------------------------------
     def _lookup(self, pid: int, key, hint) -> tuple[str, str]:

@@ -76,22 +76,37 @@ def _load(spec: str) -> Collector:
 
 def rates(prev: Snapshot | None, cur: Snapshot) -> None:
     """Fill cur's Proc.cpu_pct from the CPU time used since prev (100 % = one core, as htop), and
-    the network rates (bytes/s) from the counters."""
+    the network rates and every process's I/O rates (bytes/s) from the counters."""
     if prev is None:
         return
     dt = cur.taken - prev.taken
     if dt <= 0:
         return
     a, b = prev.system, cur.system
+    nd = b.net_at - a.net_at if a.net_at and b.net_at else dt
     if a.net_ok and b.net_ok:                 # a counter that went down (an interface left): 0
-        nd = b.net_at - a.net_at if a.net_at and b.net_at else dt
         if nd > 0:
             b.net_rx_rate = max(0, b.net_rx - a.net_rx) / nd
             b.net_tx_rate = max(0, b.net_tx - a.net_tx) / nd
         else:                                 # the same (throttled) read: keep the last rates
             b.net_rx_rate, b.net_tx_rate = a.net_rx_rate, a.net_tx_rate
-    before = {(p.pid, p.start_time): p.cpu_time for p in prev.procs}
+    if b.nics:                                # per interface, by name; a new one starts at 0
+        before_nic = {n.name: n for n in a.nics}
+        for n in b.nics:
+            o = before_nic.get(n.name)
+            if o is None:
+                continue
+            if nd > 0:
+                n.rx_rate = max(0, n.rx - o.rx) / nd
+                n.tx_rate = max(0, n.tx - o.tx) / nd
+            else:
+                n.rx_rate, n.tx_rate = o.rx_rate, o.tx_rate
+    before = {(p.pid, p.start_time): p for p in prev.procs}
     for p in cur.procs:
-        t0 = before.get((p.pid, p.start_time))
-        if t0 is not None:
-            p.cpu_pct = max(0.0, (p.cpu_time - t0) / dt * 100.0)
+        o = before.get((p.pid, p.start_time))
+        if o is not None:
+            p.cpu_pct = max(0.0, (p.cpu_time - o.cpu_time) / dt * 100.0)
+            if p.io_read is not None and o.io_read is not None:    # a counter that went down: 0
+                p.io_read_rate = max(0, p.io_read - o.io_read) / dt
+            if p.io_write is not None and o.io_write is not None:
+                p.io_write_rate = max(0, p.io_write - o.io_write) / dt
