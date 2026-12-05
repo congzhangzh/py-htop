@@ -110,30 +110,48 @@ def main(argv: list[str] | None = None) -> int:
     col = default_collector("fake" if a.fake else a.collector)
     if a.once or a.screen:
         _utf8_out()
-    out = sys.stdout
-    if a.once:
-        snap = col.collect()
-        out.write(f"{'PID':>7} {'PPID':>7} {'USER':<12} {'S':1} {'RES MiB':>8}  COMMAND\n")
-        for p in sorted(snap.procs, key=lambda p: p.pid):
-            out.write(f"{p.pid:>7} {p.ppid:>7} {(p.user or '')[:12]:<12} {p.state[:1]:1} "
-                      f"{p.rss / 1048576:>8.1f}  {p.name}\n")
-        out.write(f"# {len(snap.procs)} processes, collected in {snap.collect_ms:.1f} ms "
-                  f"by {snap.collector}\n")
-        return 0
-    if a.screen:
-        from py_htop.app import App
-        from py_htop.ops import default_ops
-        from py_htop.term.caps import PLAIN
-        from py_htop.term.input import ScriptedInput
-        cols, rows = (int(v) for v in a.screen.lower().split("x"))
-        app = App(col, default_ops(fake=True), ScriptedInput(size=(cols, rows)), None, PLAIN,
-                  interval=0.0)
-        app.state.overlay = a.debug
-        app.step()
-        app.step()                       # the second has CPU % from two snapshots
-        out.write("\n".join(r.rstrip() for r in app.screen.text()) + "\n")
-        return 0
+        try:
+            return _once(col, a) if a.once else _screen(col, a)
+        finally:
+            col.close()                  # its lookup thread too, before the process ends
     return _interactive(col, a)
+
+
+def _once(col, a) -> int:
+    out = sys.stdout
+    snap = col.collect()
+    out.write(f"{'PID':>7} {'PPID':>7} {'USER':<12} {'S':1} {'RES MiB':>8}  COMMAND\n")
+    for p in sorted(snap.procs, key=lambda p: p.pid):
+        out.write(f"{p.pid:>7} {p.ppid:>7} {(p.user or '')[:12]:<12} {p.state[:1]:1} "
+                  f"{p.rss / 1048576:>8.1f}  {p.name}\n")
+    out.write(f"# {len(snap.procs)} processes, collected in {snap.collect_ms:.1f} ms "
+              f"by {snap.collector}\n")
+    return 0
+
+
+def _screen(col, a) -> int:
+    """Two frames headless, the second printed: CPU % over at least half a second (two frames
+    10 ms apart read noise), users and command lines looked up meanwhile where the collector
+    can say when it is done (extras.wait_idle, the OS collectors; not in the frozen protocol)."""
+    import time
+    from py_htop.app import App
+    from py_htop.ops import default_ops
+    from py_htop.term.caps import PLAIN
+    from py_htop.term.input import ScriptedInput
+    cols, rows = (int(v) for v in a.screen.lower().split("x"))
+    app = App(col, default_ops(fake=True), ScriptedInput(size=(cols, rows)), None, PLAIN,
+              interval=0.0)
+    app.state.overlay = a.debug
+    t0 = time.monotonic()
+    app.step()
+    extras = getattr(col, "extras", None)
+    if extras is not None and hasattr(extras, "wait_idle"):
+        extras.wait_idle(1.0)
+    if col.name != "fake":               # the fake's clock is virtual: no need to wait
+        time.sleep(max(0.0, 0.5 - (time.monotonic() - t0)))
+    app.step()
+    sys.stdout.write("\n".join(r.rstrip() for r in app.screen.text()) + "\n")
+    return 0
 
 
 def _interactive(col, a) -> int:
