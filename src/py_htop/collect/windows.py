@@ -25,6 +25,7 @@ import time
 
 from py_htop.collect._extras import Extras
 from py_htop.model import Proc, Snapshot, SystemInfo
+from py_htop.ops import WIN_CLASS_NICE
 
 EPOCH_DIFF = 11644473600          # seconds from 1601-01-01 (FILETIME) to 1970-01-01
 STATUS_INFO_LENGTH_MISMATCH = -1073741820  # 0xC0000004
@@ -50,21 +51,25 @@ _PAGEFILE = struct.Struct("<IIII")
 _MAX_BUF = 256 << 20   # no table is near this; past it a ULONG length would be next to wrap
 
 
+# the priority class each base priority belongs to (the class's base: idle 4, below normal 6,
+# normal 8, above normal 10, high 13, realtime 24), so Proc.nice reads ops.WIN_CLASS_NICE: one
+# table for the column and for F7 / F8, which move one class a step
+_CLASS_OF_BASE = ((4, 0x40), (6, 0x4000), (8, 0x20), (10, 0x8000), (13, 0x80), (24, 0x100))
+
+
+def class_of_base(base: int) -> int:
+    """The priority class whose base priority is nearest at or above `base`."""
+    for top, cls in _CLASS_OF_BASE:
+        if base <= top:
+            return cls
+    return 0x100
+
+
 def nice_of_base(base: int) -> int:
-    """The process's base priority (its priority class) as a Unix nice, so the column reads
-    the same on every OS: idle 4 -> 19, below normal 6 -> 10, normal 8 -> 0,
-    above normal 10 -> -5, high 13 -> -10, realtime 24 -> -20."""
-    if base <= 4:
-        return 19
-    if base <= 6:
-        return 10
-    if base <= 8:
-        return 0
-    if base <= 10:
-        return -5
-    if base <= 13:
-        return -10
-    return -20
+    """The process's base priority as a Unix nice (ops.WIN_CLASS_NICE): idle 4 -> 19,
+    below normal 6 -> 10, normal 8 -> 0, above normal 10 -> -5, high 13 -> -10,
+    realtime 24 -> -20."""
+    return WIN_CLASS_NICE[class_of_base(base)]
 
 
 def available() -> bool:
@@ -290,8 +295,8 @@ class WindowsCollector:
         length, _mx, ptr = struct.unpack_from("<HH4xQ", buf.raw, 0)   # a UNICODE_STRING
         if not ptr or not length:
             return ""
-        # some command lines carry NULs (audiodg.exe's did): shown as spaces
-        return ctypes.wstring_at(ptr, length // 2).replace("\0", " ").strip()
+        # some carry a NUL and junk after it (audiodg.exe's did): cut there, as psutil does
+        return ctypes.wstring_at(ptr, length // 2).split("\0", 1)[0].strip()
 
     def close(self) -> None:
         self.extras.close()

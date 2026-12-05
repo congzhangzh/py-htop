@@ -129,6 +129,10 @@ def main() -> int:
     res["psutil"], ps_snap = bench(ps, max(3, a.rounds // 4))
     res["lead"] = round(res["psutil"]["wall_ms"] / max(res["own"]["wall_ms"], 1e-6), 1)
     if not a.no_check:
+        if getattr(own, "extras", None) is not None:   # the processes born during the rounds:
+            own.collect()                              # their extras too, before comparing
+            own.extras.wait_idle(30.0)
+        own_snap = own.collect()
         res["check"] = check(own_snap, ps_snap)
     own.close()
     if a.json:

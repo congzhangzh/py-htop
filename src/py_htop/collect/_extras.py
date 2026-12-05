@@ -28,10 +28,11 @@ Lookup = Callable[[int, Key, object], tuple[str, str]]
 
 class Extras:
     def __init__(self, lookup: Lookup, budget_ms: float = 3.0, thread: bool = True,
-                 prune_every: int = 30):
+                 prune_every: int = 30, idle_exit: float = 1.0):
         self.lookup = lookup
         self.budget = budget_ms / 1000.0
         self.prune_every = prune_every
+        self.idle_exit = idle_exit
         self._done: dict[Key, tuple[str, str]] = {}
         self._queued: set[Key] = set()
         self._todo: deque[tuple[int, Key, object]] = deque()
@@ -100,6 +101,9 @@ class Extras:
         with self._cv:
             self._closed = True
             self._cv.notify_all()
+            t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(1.0)   # its lookup in flight finishes first (tens of microseconds)
 
     # -- the thread side -------------------------------------------------------------------
     def _lookup(self, pid: int, key: Key, hint: object) -> tuple[str, str]:
@@ -109,11 +113,14 @@ class Extras:
             return ("?", "")
 
     def _start(self) -> None:
-        if self._thread is None and self._use_thread and not self._closed:
-            self._thread = threading.Thread(target=self._run, name="py-htop-extras", daemon=True)
-            self._thread.start()
-        elif not self._use_thread:
+        if not self._use_thread:
             self._drain()
+            return
+        with self._cv:
+            if self._thread is None and not self._closed:
+                self._thread = threading.Thread(target=self._run, name="py-htop-extras",
+                                                daemon=True)
+                self._thread.start()
 
     def _drain(self) -> None:
         while self._todo:
@@ -123,11 +130,16 @@ class Extras:
             self.background += 1
 
     def _run(self) -> None:
+        """Look up what is queued; after `idle_exit` s with nothing to do the thread ends (the
+        next batch starts another), so an idle py-htop has no second thread: a fork in a
+        threaded process is unsafe (Python warns on forkpty()), and it costs nothing."""
         while True:
             with self._cv:
-                while not self._todo and not self._closed:
-                    self._cv.wait()
-                if self._closed:
+                if not self._todo and not self._closed:
+                    self._cv.wait(self.idle_exit)
+                if self._closed or not self._todo:
+                    self._thread = None
+                    self._cv.notify_all()
                     return
                 pid, key, hint = self._todo.popleft()
             v = self._lookup(pid, key, hint)   # outside the lock: ctypes calls drop the GIL

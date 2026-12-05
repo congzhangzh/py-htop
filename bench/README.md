@@ -1,4 +1,4 @@
-# Benchmarks: how py-htop's start and drawing evolve
+# Benchmarks: how py-htop's start, collection and drawing evolve
 
 Every run is kept in [`results/`](results/), one file per run, never overwritten, and gets a
 row here, oldest first. The commit is the one measured. A change that touches the start or
@@ -9,6 +9,10 @@ says what changed and why the numbers moved.
 |---|---|---|
 | [`startup.py`](startup.py) | Process spawn → the first frame on the terminal, warm, median of N: POSIX in a pty this script plays as a modern terminal (it answers the caps query at once), Windows in a console of its own. Also `term.open()` with the query, the imports of an interactive start, a bare `python -c pass` | `uv run python bench/startup.py [--runs 9] [--json] [--label <what changed>]` |
 | [`render.py`](render.py) | The diff renderer on the app's own view, 200×50, 1000 fake processes: bytes and present ms for a changed frame (a refresh), an unchanged frame and a full repaint; the view's draw ms | `uv run python bench/render.py [--frames 30] [--json] [--label <what changed>]` |
+| [`collect_speed.py`](collect_speed.py) | This OS's own collector against psutil on this machine: cold, steady, our CPU per refresh, µs per process, the lead over psutil, when every user and command line is filled, and a pid-by-pid check against psutil (ppid, user, command line, RSS). `--interval 1` paces it as the app refreshes; `release/bench_gate.py` reads its `--json` line | `uv run python bench/collect_speed.py [--rounds 20] [--interval 1] [--json]` |
+| [`win_probe.py`](win_probe.py) | Windows: each extras call alone (OpenProcess, token + SID, command line), the refresh split (the kernel call, meters, parse) | `uv run python bench/win_probe.py` |
+| [`linux_probe.py`](linux_probe.py) | Linux: the refresh split (listdir, pread, parse, `Proc()`), GC on and off, a profile | `uv run python bench/linux_probe.py` |
+| [`linux_paced.py`](linux_paced.py) | Linux at 1/s: the reuse of unchanged stat lines on and off, how many are reused, and the syscall floor no rewrite (C included) can go under | `uv run python bench/linux_paced.py [rounds]` |
 
 **Bytes are exact**: the fake collector runs on a virtual clock, so one commit writes the same
 bytes on every machine (3400 / 0 / 4847 on Linux, the Mac and Windows at `8a9fe45`); they move
@@ -36,3 +40,21 @@ query itself is ~2 ms), the slow 4-core Linux box 126.5 ms. A cold first start c
 | 12-05 04:19 | `8a9fe45` | Linux x86_64 (this box, load ~9) | First run: the diff renderer, styles interned | 3400 B, 1.69 ms | 0 B, 0.06 ms | 4847 B, 2.12 ms | 4.75 ms | [first](results/render-first-20261205-0419.json) |
 
 For scale: the full repainter (`FullRenderer`) writes ~11 KB for every frame, changed or not.
+
+## Collection (`collect_speed.py`, the bench gate's baselines)
+
+Targets (vision v5): one refresh ≤ 30 ms and our own CPU ≤ 2 % at 1/s, ~1000 processes.
+`release/bench_gate.py` reads the newest `results/collect-<os>-*.json` for the runner's OS: the
+lead over psutil (both measured on the runner) must stay ≥ 30 % of the baseline's, steady ≤ 100 µs
+a process, the first collection ≤ 500 ms. Baselines are back to back, as CI runs them.
+
+| When | Commit | Machine | Change | processes | steady | µs/proc | first | psutil | lead | agree with psutil | Result |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 12-05 09:21 | `41afe7a` | Linux x86_64 (this box) | First run of the own collectors | 725 | 6.74 ms | 9.3 | 12.3 ms | 212 ms | 31.4× | 724/724 | [linux](results/collect-linux-20261205-0921.json) |
+| 12-05 09:21 | `41afe7a` | Mac arm64 (M5) | First run | 667 | 1.06 ms | 1.6 | 7.2 ms | 24.0 ms | 22.6× | 667/667 | [macos](results/collect-macos-20261205-0921.json) |
+| 12-05 09:21 | `41afe7a` | Windows AMD64 (32 cores) | First run | 345 | 9.89 ms | 28.7 | 15.3 ms | 4.18 s | 423× | 344/346 cmdline, rest 346/346 | [windows](results/collect-windows-20261205-0921.json) |
+
+`41afe7a` is the commit measured, before its rebase onto `9a36890` (the collector code is the same).
+At the app's pace (`--interval 1`, `0d7db05`): Linux box 16.1 ms for 749, the slow 4-core Linux box
+9.8 ms for 233 (42 µs a process: its syscalls alone are 25 µs, `linux_paced.py`), Mac 11.1 ms for
+666 (1.27 ms back to back: not explained yet), Windows 11.4 ms for 345; our CPU 0.9 to 1.1 %.

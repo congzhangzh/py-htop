@@ -13,7 +13,7 @@ import pytest
 from py_htop.collect import default_collector, own_name, rates
 from py_htop.collect._extras import Extras
 from py_htop.collect.macos import parse_procargs
-from py_htop.collect.windows import nice_of_base
+from py_htop.collect.windows import class_of_base, nice_of_base
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 
@@ -80,7 +80,7 @@ def test_extras_inline_then_thread():
         seen.append((pid, threading.current_thread().name))
         return (f"u{pid}", f"cmd {hint}")
 
-    ex = Extras(lookup, budget_ms=0.0)        # nothing inline: every miss goes to the thread
+    ex = Extras(lookup, budget_ms=0.0, idle_exit=0.2)   # nothing inline: misses to the thread
     d = ex.deadline()
     assert ex.get(1, (1, 0), "a", d) is None and ex.get(2, (2, 0), "b", d) is None
     assert ex.get(1, (1, 0), "a", d) is None  # queued once
@@ -89,7 +89,15 @@ def test_extras_inline_then_thread():
     assert ex.get(1, (1, 0), "a", ex.deadline()) == ("u1", "cmd a")
     assert ex.background == 2 and ex.inline == 0
     assert all(name == "py-htop-extras" for _, name in seen)
+    t0 = time.monotonic()
+    while ex._thread is not None and time.monotonic() - t0 < 5.0:   # idle: the thread ends
+        time.sleep(0.05)
+    assert ex._thread is None
+    assert ex.get(5, (5, 0), "e", ex.deadline()) is None             # and comes back for work
+    ex.seen([(5, 0)])
+    assert ex.wait_idle(5.0) and ex.get(5, (5, 0), "e", ex.deadline()) == ("u5", "cmd e")
     ex.close()
+    assert ex._thread is None
 
 
 def test_extras_inline_budget_and_refusal_and_prune():
@@ -117,6 +125,7 @@ def test_extras_without_thread_drains_at_seen():
 # -- the parsers, on fixed input ----------------------------------------------------------
 def test_windows_nice_of_base():
     assert [nice_of_base(b) for b in (4, 6, 8, 10, 13, 24)] == [19, 10, 0, -5, -10, -20]
+    assert [class_of_base(b) for b in (4, 8, 9, 13, 15)] == [0x40, 0x20, 0x8000, 0x80, 0x100]
 
 
 def test_macos_procargs():
