@@ -305,9 +305,12 @@ def test_selftest_under_pty(answer):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="pty: POSIX only; Windows is checked on the mesh")
-def test_input_under_pty():
+@pytest.mark.parametrize("ignored", [False, True])
+def test_input_under_pty(ignored):
     """Keys, a lone Esc after its timeout, SIGWINCH as Resize, Ctrl+Z (suspend and back:
-    discarded by the kernel in this orphaned group, so it comes straight back), Ctrl+C."""
+    discarded by the kernel in this orphaned group, so it comes straight back), Ctrl+C.
+    ignored: started with SIGINT and SIGTSTP ignored (`trap '' INT TSTP`, a job of a shell
+    without job control): Ctrl+C still quits, Ctrl+Z does nothing, both stay ignored after."""
     import fcntl
     import pty
     import select
@@ -321,6 +324,10 @@ def test_input_under_pty():
     if pid == 0:
         winsize(0, 24, 80)
         env = dict(os.environ, PY_HTOP_NO_QUERY="1")
+        import signal                     # both ways explicit: pytest may itself start ignored
+        how = signal.SIG_IGN if ignored else signal.SIG_DFL
+        signal.signal(signal.SIGINT, how)
+        signal.signal(signal.SIGTSTP, how)
         os.execvpe(sys.executable, [sys.executable, "-m", "py_htop.term", "--events", "8"], env)
     got = b""
 
@@ -362,5 +369,9 @@ def test_input_under_pty():
                    "Resize(cols=100, rows=30)",
                    "Mouse(x=2, y=3, kind='wheel_up', button=0)",
                    "KeyboardInterrupt"]
-    assert after_z.index(b"\x1b[?1049l") < after_z.index(b"\x1b[?1049h")   # left and came back
+    assert res["sigint_ignored_after"] is ignored
+    if ignored:
+        assert b"\x1b[?1049" not in after_z                                 # no suspend
+    else:
+        assert after_z.index(b"\x1b[?1049l") < after_z.index(b"\x1b[?1049h")   # left and came back
     assert got.rindex(b"\x1b[?1049l") > got.rindex(b"\x1b[?1049h")        # and left at the end

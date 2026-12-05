@@ -1,8 +1,8 @@
 """The Windows console for term.open(): VT on both sides, UTF-8 code pages, input records read
 as text (with ENABLE_VIRTUAL_TERMINAL_INPUT the console turns keys and SGR mouse into the same
 escape sequences a POSIX terminal sends, so one parser serves both), and the size from the
-screen buffer info (the window, not the scrollback). Ctrl+C stays the console's (processed
-input), which Python turns into KeyboardInterrupt."""
+screen buffer info (the window, not the scrollback). Ctrl+C is a key (processed input off):
+TermInput.read() raises KeyboardInterrupt for it."""
 from __future__ import annotations
 
 import ctypes
@@ -100,8 +100,10 @@ class WinBackend:
                 self._saved = None
                 raise RuntimeError("this console has no VT mode (Windows 10 1809 or newer, "
                                    "or Windows Terminal, is needed)")
-        new_in = (ENABLE_PROCESSED_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS
-                  | ENABLE_VIRTUAL_TERMINAL_INPUT)
+        # no ENABLE_PROCESSED_INPUT: Ctrl+C comes as the byte 0x03 and read() raises
+        # KeyboardInterrupt, whatever the console's Ctrl+C state (CREATE_NEW_PROCESS_GROUP or
+        # SetConsoleCtrlHandler(NULL, TRUE) in a parent switch the signal off)
+        new_in = ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | ENABLE_VIRTUAL_TERMINAL_INPUT
         if not k.SetConsoleMode(self.hin, new_in):
             self.restore()
             raise RuntimeError("this console has no VT input mode")

@@ -3,7 +3,7 @@
 By hand: shows what the terminal answered, the caps, and every key and mouse event as the app
 will see it, on a screen drawn by the diff renderer (bytes per frame shown). q quits, Ctrl+C
 too. --events N: report every event for N seconds (a driver plays the terminal). --selftest: open, draw three frames (full, one cell changed, nothing changed), close,
-then print one JSON line: the caps, the replies, the bytes per frame, and whether the terminal
+then print one JSON line (and write it to --out PATH): the caps, the replies, the bytes per frame, and whether the terminal
 modes came back as they were (POSIX). The mesh checks run it under a pty.
 """
 from __future__ import annotations
@@ -90,7 +90,7 @@ def _since_start_ms() -> float | None:
         return None
 
 
-def selftest() -> int:
+def selftest(out: str | None = None) -> int:
     at_main = _since_start_ms()
     before = _modes()
     t0 = time.perf_counter()
@@ -117,7 +117,11 @@ def selftest() -> int:
     finally:
         t.close()
     res["modes_restored"] = None if before is None else _modes() == before
-    print(json.dumps(res, ensure_ascii=False), flush=True)
+    line = json.dumps(res, ensure_ascii=False)
+    print(line, flush=True)
+    if out:                            # a console of its own (Windows bench): nobody reads it
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(line + "\n")
     return 0
 
 
@@ -143,7 +147,9 @@ def events(secs: float) -> int:
         evs.append("KeyboardInterrupt")
     finally:
         t.close()
-    res = {"events": evs, "caps": repr(t.caps), "modes_restored": None if before is None else _modes() == before}
+    import signal
+    res = {"events": evs, "caps": repr(t.caps), "modes_restored": None if before is None else _modes() == before,
+           "sigint_ignored_after": signal.getsignal(signal.SIGINT) == signal.SIG_IGN}
     print("EVENTS " + json.dumps(res, ensure_ascii=False), flush=True)
     return 0
 
@@ -151,7 +157,7 @@ def events(secs: float) -> int:
 if __name__ == "__main__":
     a = sys.argv[1:]
     if "--selftest" in a:
-        sys.exit(selftest())
+        sys.exit(selftest(a[a.index("--out") + 1] if "--out" in a else None))
     if "--events" in a:
         sys.exit(events(float(a[a.index("--events") + 1]) if len(a) > a.index("--events") + 1 else 8.0))
     sys.exit(interactive())
