@@ -127,12 +127,44 @@ def test_suspend_resume(child):
 def test_nice_lower_priority(child):
     ops = default_ops()
     p = child()
-    assert ops.set_nice(p.pid, 5).ok
+    r = ops.set_nice(p.pid, 5)
     got = psutil.Process(p.pid).nice()
     if WIN:
-        assert got == 0x4000                         # BELOW_NORMAL
+        # two honest outcomes: it changed, or it says why not (a CI runner's job object keeps
+        # the class); never ok with the class unchanged
+        if r.ok:
+            assert got == 0x4000, (r, got)           # BELOW_NORMAL
+        else:
+            assert got != 0x4000 and r.reason == Reason.FAILED, (r, got)
+            assert "Windows kept the priority at" in r.detail, r
     else:
-        assert got == 5
+        assert r.ok and got == 5, (r, got)
+
+
+def test_win_priority_judged_by_read_back():
+    """Every OS: Windows' read-back decides, never SetPriorityClass's yes alone."""
+    from py_htop.ops import win_priority_result
+    assert win_priority_result(7, 0x4000, 0x4000) == Result(7, True)
+    kept = win_priority_result(7, 0x4000, 0x20, "it runs in a job object")
+    assert not kept.ok and kept.reason == Reason.FAILED
+    assert kept.detail == ("Windows kept the priority at Normal (asked Below normal); "
+                           "it runs in a job object")
+    rt = win_priority_result(7, 0x100, 0x80)
+    assert rt.reason == Reason.NEEDS_ADMIN and "Windows set High" in rt.detail
+
+
+@pytest.mark.skipif(not WIN, reason="WindowsOps.set_nice through a fake Win32")
+def test_windows_set_nice_when_windows_keeps_the_class(child, monkeypatch):
+    """A fake SetPriorityClass that says yes and changes nothing, as a job object does: the
+    real set_nice must not report success."""
+    from py_htop import ops_windows as ow
+    p = child()
+    monkeypatch.setattr(ow, "SetPriorityClass", lambda h, cls: True)
+    monkeypatch.setattr(ow, "GetPriorityClass", lambda h: 0x20)
+    r = ow.WindowsOps().set_nice(p.pid, 5)
+    assert not r.ok and r.reason == Reason.FAILED, r
+    assert r.detail.startswith("Windows kept the priority at Normal (asked Below normal)"), r
+    assert psutil.Process(p.pid).nice() == 0x20      # the fake touched nothing
 
 
 @pytest.mark.skipif(not WIN and os.geteuid() == 0, reason="root may raise priority")
@@ -224,3 +256,39 @@ def test_windows_system_processes_are_another_users():
     assert set(got.values()) <= {Reason.OTHER_USER, Reason.PROTECTED, Reason.GONE}, got
     assert Reason.OTHER_USER in got.values(), got
     assert ow._owner_is_me_wts(system[0]) in (False, None)
+
+
+@pytest.mark.skipif(not WIN, reason="a Windows job object")
+def test_windows_job_object_keeps_the_class(child):
+    """The CI runner's case, reproduced on our own child: a job object whose limit fixes the
+    priority class at NORMAL. Windows says yes to SetPriorityClass and keeps NORMAL; set_nice
+    must say so, and name the job object."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    from py_htop import ops_windows as ow
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype, k32.CreateJobObjectW.argtypes = w.HANDLE, [w.LPVOID, w.LPCWSTR]
+    k32.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD]
+    k32.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    p = child()
+    job = k32.CreateJobObjectW(None, None)
+    assert job
+    try:
+        info = ow.JOBOBJECT_BASIC_LIMIT_INFORMATION()
+        info.LimitFlags = ow.JOB_OBJECT_LIMIT_PRIORITY_CLASS
+        info.PriorityClass = 0x20                     # NORMAL
+        assert k32.SetInformationJobObject(job, ow.JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS,
+                                           ctypes.byref(info), ctypes.sizeof(info))
+        h = ow.OpenProcess(0x1FFFFF, False, p.pid)   # PROCESS_ALL_ACCESS on our own child
+        try:
+            assert k32.AssignProcessToJobObject(job, h), ctypes.get_last_error()
+        finally:
+            ow.CloseHandle(h)
+        r = ow.WindowsOps().set_nice(p.pid, 5)
+        got = psutil.Process(p.pid).nice()
+        assert got == 0x20, got                       # Windows kept NORMAL: the job's limit
+        assert not r.ok and r.reason == Reason.FAILED, r
+        assert "Windows kept the priority at Normal" in r.detail and "job object" in r.detail, r
+    finally:
+        ow.CloseHandle(job)
