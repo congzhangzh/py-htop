@@ -170,6 +170,7 @@ class Server:
         self._q: queue.SimpleQueue[_Req] = queue.SimpleQueue()
         self._waiting: list[_Req] = []
         self._conns: set = set()
+        self._threads: list[threading.Thread] = []   # the clients' threads, joined at close
         self._lock = threading.Lock()
         self._unsent = 0                  # answers made by poll(), not yet written by their thread
         self._sent = threading.Condition(self._lock)
@@ -217,6 +218,12 @@ class Server:
             conns = list(self._conns)
         for c in conns:
             c.close()
+        # join them, so no thread of ours outlives close() (a fork after it, e.g. a pty,
+        # would otherwise copy a threaded process): bounded, the accept loop wakes in 0.25 s
+        end = time.monotonic() + 1.5
+        for t in [self._t, *self._threads]:
+            if t is not threading.current_thread():
+                t.join(max(0.0, end - time.monotonic()))
 
     def __enter__(self) -> "Server":
         return self
@@ -241,8 +248,11 @@ class Server:
                 return
             with self._lock:
                 self._conns.add(c)
-            threading.Thread(target=self._serve_conn, args=(c,), name="py-htop-ipc-conn",
-                             daemon=True).start()
+            t = threading.Thread(target=self._serve_conn, args=(c,), name="py-htop-ipc-conn",
+                                 daemon=True)
+            with self._lock:
+                self._threads = [x for x in self._threads if x.is_alive()] + [t]
+            t.start()
 
     def _serve_conn(self, c) -> None:
         buf = b""

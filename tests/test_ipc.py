@@ -241,3 +241,15 @@ def test_select_by_pid_then_keys_in_one_step(chan_dir):
     assert "error" in miss and "error" in bad and ok == {"ok": True, "n": 2}
     assert st["selected_pid"] == 12 and st["tagged"] == [12]
     assert [e for e in ops.log if e[0] == "send"] == [("send", 12, 15)]   # f9 hit 12 only
+
+
+def test_close_leaves_no_thread(chan_dir):
+    before = set(threading.enumerate())
+    app = make_app()
+    with ipc.serve(app) as server:
+        def client():
+            with ipc.Client(server.address) as c:
+                return c.request({"cmd": "state"})
+        drive(app, server, client)
+    left = [t.name for t in set(threading.enumerate()) - before if t.is_alive()]
+    assert not left, left
