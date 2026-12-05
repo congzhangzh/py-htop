@@ -8,8 +8,9 @@ Usage: release/render_gate.py <run.json> [<results dir>] [--max-changed 1.2] [--
 
 Checked:
 1. the bytes, exactly: the fake collector runs on a virtual clock, so one commit writes the
-   same bytes on every machine (changed / unchanged / full: 3400 / 0 / 4847 at 200x50, 1000
-   processes, at 8a9fe45 on Linux, the Mac and Windows). Other bytes mean the view or the
+   same bytes on every machine (changed / unchanged / full: 4042 / 0 / 7493 at 200x50, 1000
+   processes, at 9b31d2f, ui's real screen, on Linux, the Mac and Windows; 3400 / 0 / 4847 on
+   the first view at 8a9fe45). Other bytes mean the view or the
    renderer changed: if that is meant, record a new run (`bench/render.py --label <what>`)
    and its row in bench/README.md in the same change. An unchanged frame writes 0 bytes, always.
 2. the times, only relatively, all measured in this run on this runner (CI runners are other,
