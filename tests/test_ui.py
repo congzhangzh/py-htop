@@ -626,3 +626,16 @@ def test_scrolling_back_to_0_draws_exactly_the_unscrolled_screen():
     first = app.screen.text()
     press(app, inp, "right", "right", "$", "^")
     assert app.screen.text() == first
+
+
+def test_network_meter_drawn_and_not_drawn():
+    from py_htop.ui.view import rate
+    assert rate(0) == "0 B/s" and rate(1.23 * 1048576) == "1.23 MiB/s"
+    assert rate(45.6 * 1024) == "45.6 KiB/s"
+    sysi = SystemInfo(cpu_pct=[5.0], mem_total=1 << 30, uptime=59, net_ok=True,
+                      net_rx_rate=1.23 * 1048576, net_tx_rate=45.6 * 1024)
+    app, _ = make(collector=OneShot([Proc(1, 0, "init", user="root")], sysi))
+    assert "Network: rx: 1.23 MiB/s  tx: 45.6 KiB/s" in text(app)
+    sysi = SystemInfo(cpu_pct=[5.0], mem_total=1 << 30, uptime=59)
+    app, _ = make(collector=OneShot([Proc(1, 0, "init", user="root")], sysi))
+    assert "Network" not in text(app)

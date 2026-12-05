@@ -149,6 +149,8 @@ def test_linux_on_a_fake_proc(tmp_path, monkeypatch):
                                   "SwapTotal: 50 kB\nSwapFree: 20 kB\n", encoding="utf-8")
     (root / "loadavg").write_text("0.50 0.40 0.30 1/100 42\n", encoding="utf-8")
     (root / "uptime").write_text("1234.5 999.0\n", encoding="utf-8")
+    (root / "net").mkdir()
+    (root / "net" / "dev").write_bytes(_NET_DEV)
     (root / "self").mkdir()
 
     def proc(pid, name, state="S", ppid=1, utime=100, start=500, uid=1000, cmd=b"a\0b c\0"):
@@ -180,6 +182,7 @@ def test_linux_on_a_fake_proc(tmp_path, monkeypatch):
     assert (s.mem_total, s.mem_used, s.swap_total, s.swap_used) == (1024000, 614400, 51200,
                                                                     30720)
     assert s.uptime == 1234.5 and s.threads == 6
+    assert (s.net_rx, s.net_tx, s.net_ok) == (3000, 1000, True)
     # the next refresh: 42 used CPU (its line changed), 1 did not (its parsed line is reused)
     proc(42, "we) (ird name", state="R", ppid=1, utime=300)
     snap2 = col.collect()
@@ -248,3 +251,28 @@ def test_bench_check_keeps_no_user_or_command_line_text():
     assert {e["field"] for e in res["examples"]} == {"user", "cmdline"}
     assert "SECRET" not in text and getpass.getuser() not in text, text
     assert all(set(e) == {"pid", "field", "own_len", "psutil_len"} for e in res["examples"])
+
+
+_NET_DEV = (b"Inter-|   Receive                            |  Transmit\n"
+            b" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets"
+            b" errs drop fifo colls carrier compressed\n"
+            b"    lo: 5000 50 0 0 0 0 0 0 5000 50 0 0 0 0 0 0\n"
+            b"  eth0: 1000 10 0 0 0 0 0 0 400 4 0 0 0 0 0 0\n"
+            b"wlan0:2000 20 0 0 0 0 0 0 600 6 0 0 0 0 0 0\n")
+
+
+def test_proc_net_dev_sums_all_but_loopback():
+    from py_htop.collect._net import parse_proc_net_dev
+    assert parse_proc_net_dev(_NET_DEV) == (3000, 1000)
+    assert parse_proc_net_dev(b"") is None and parse_proc_net_dev(b"junk\nmore: x y\n") is None
+
+
+def test_network_rates_from_two_snapshots():
+    from py_htop.model import Snapshot, SystemInfo
+    a = Snapshot([], SystemInfo(net_rx=1000, net_tx=500, net_ok=True), 10.0)
+    b = Snapshot([], SystemInfo(net_rx=3000, net_tx=400, net_ok=True), 12.0)
+    rates(a, b)
+    assert b.system.net_rx_rate == 1000.0 and b.system.net_tx_rate == 0.0   # a counter that fell
+    c = Snapshot([], SystemInfo(), 14.0)
+    rates(b, c)
+    assert c.system.net_rx_rate == 0.0                                       # no data: no rate

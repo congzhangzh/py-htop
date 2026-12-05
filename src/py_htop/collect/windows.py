@@ -24,6 +24,7 @@ import sys
 import time
 
 from py_htop.collect._extras import Extras
+from py_htop.collect._net import psutil_totals
 from py_htop.model import Proc, Snapshot, SystemInfo
 from py_htop.ops import WIN_CLASS_NICE
 
@@ -274,9 +275,12 @@ class WindowsCollector:
                 off += nxt
         except OSError:
             pass
+        net = psutil_totals()
         return SystemInfo(cpu_pct=pct, mem_total=m.ullTotalPhys,
                           mem_used=m.ullTotalPhys - m.ullAvailPhys, swap_total=swap_total,
-                          swap_used=swap_used, load=None, uptime=self._tick() / 1000.0)
+                          swap_used=swap_used, load=None, uptime=self._tick() / 1000.0,
+                          net_rx=net[0] if net else 0, net_tx=net[1] if net else 0,
+                          net_ok=net is not None)
 
     # -- the extras, off the refresh -------------------------------------------------------
     def _lookup(self, pid: int, key, hint) -> tuple[str, str]:

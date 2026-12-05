@@ -39,6 +39,11 @@ class SystemInfo:
     tasks: int = 0
     threads: int = 0
     running: int = 0
+    net_rx: int = 0              # bytes received since boot, all interfaces but loopback
+    net_tx: int = 0              # bytes sent, likewise
+    net_ok: bool = False         # the OS gave the counters: False, and the meter is not drawn
+    net_rx_rate: float = 0.0     # bytes/s, filled by collect.rates from two snapshots
+    net_tx_rate: float = 0.0
 
 
 @dataclass(slots=True)
