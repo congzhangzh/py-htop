@@ -151,7 +151,7 @@ def main() -> int:
 
         # -- sorting -----------------------------------------------------------------------
         got = {}
-        for key, want in (("P", "cpu"), ("M", "mem"), ("N", "pid")):
+        for key in ("P", "M", "N"):
             err = ctl_ok("keys", key)
             st = ctl_json("state")
             got[key] = (st.get("sort"), st.get("reverse"), err)

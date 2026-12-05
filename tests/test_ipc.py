@@ -191,10 +191,11 @@ def test_pipe_is_owner_only():
     from py_htop.ipc import _win
     with ipc.serve(make_app()) as server:
         assert server.address == f"\\\\.\\pipe\\py-htop-{_win.my_sid()}-{os.getpid()}"
-        assert [c.pid for c in ipc.channels()] == [os.getpid()]
+        # only our own pid: another py-htop of this user may be running (a teammate's)
+        assert os.getpid() in [c.pid for c in ipc.channels()]
         with pytest.raises(OSError):                     # the name is taken: no second server
             _win.PipeListener(server.address)
-    assert ipc.channels() == []
+    assert os.getpid() not in [c.pid for c in ipc.channels()]
 
 
 def test_ctl_drives_a_headless_py_htop(chan_dir, capsys):
