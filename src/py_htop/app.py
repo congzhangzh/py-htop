@@ -44,6 +44,11 @@ class State:
     hscroll: int = 0             # cells the list and its header are scrolled left (htop's scrollH)
     paused: bool = False         # Z: the list and the meters stay as they are (no collection)
     columns: tuple = ()          # the column keys shown, in table order; () = all (settings file)
+    tab: str = "processes"       # processes | io | network (Tab cycles; Y saves it)
+    io_sort: str = "rrate"       # the I/O tab's own sort (column key) and direction
+    io_reverse: bool = True
+    net_selected: int = 0        # the Network tab's own selection (a row of the nics) and top row
+    net_top: int = 0
 
 
 class App:
@@ -152,6 +157,10 @@ class App:
         d["folded"] = sorted(self.state.folded)
         d["selected_pid"] = (self.visible[self.state.selected].pid
                              if 0 <= self.state.selected < len(self.visible) else None)
+        nics = self.snap.system.nics if self.snap else []
+        d["selected_nic"] = (nics[self.state.net_selected].name
+                             if self.state.tab == "network" and 0 <= self.state.net_selected < len(nics)
+                             else None)
         return d
 
     def run(self, server=None) -> None:

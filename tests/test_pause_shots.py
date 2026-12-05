@@ -87,22 +87,24 @@ def test_a_paused_run_loop_does_not_spin():
     assert waits and all(w >= 0.5 for w in waits)
 
 
-def test_screenshot_txt_and_ans_never_overwrite(tmp_path):
+def test_save_makes_one_dated_folder_with_four_files_and_never_overwrites(tmp_path):
     app, inp = make(tmp_path)
     ans = Answerer(app)
-    one = ans.answer({"cmd": "screenshot"})["paths"]
-    two = ans.answer({"cmd": "screenshot"})["paths"]
-    assert [p.rsplit(".", 1)[1] for p in one] == ["txt", "ans"]
-    assert one[0].rsplit(".", 1)[0] != two[0].rsplit(".", 1)[0]
-    assert re.search(r"py-htop-\d{8}-\d{6}(-2)?\.txt$", one[0] + two[0])
+    one = ans.answer({"cmd": "save"})["paths"]
+    two = ans.answer({"cmd": "screenshot"})["paths"]               # the old name: the same action
+    assert [os.path.basename(p) for p in one] == ["screen.txt", "screen.ans", "processes.json",
+                                                   "processes.csv"]
+    assert len({os.path.dirname(p) for p in one}) == 1 and os.path.dirname(one[0]) != os.path.dirname(two[0])
+    assert re.search(r"py-htop-\d{8}-\d{6}(-\d+)?$", os.path.dirname(one[0]) + "")
+    assert sorted(os.listdir(os.path.dirname(one[0]))) == sorted(os.path.basename(p) for p in one)
     txt = open(one[0], encoding="utf-8", newline="").read()
     colored = open(one[1], encoding="utf-8", newline="").read()
     assert txt.splitlines() == [r.rstrip() for r in app.screen.text()]
     assert "\x1b[" in colored and "38;2;" in colored           # the colours are there
     assert [SGR.sub("", l).rstrip() for l in colored.splitlines()] == txt.splitlines()
-    press(app, inp, "w")                                       # the key: footer shows the path
+    press(app, inp, "w")                                       # the key: footer shows the folder
     assert "Saved:" in app.state.message and app.state.message.count("py-htop-") == 1
-    assert "Saved:" in "\n".join(app.screen.text())[-200:]
+    assert "Saved:" in app.screen.text()[app.layout["fkeys_y"]]
 
 
 def test_snapshot_is_the_whole_table_every_field_and_the_frozen_one_when_paused(tmp_path):
@@ -114,9 +116,8 @@ def test_snapshot_is_the_whole_table_every_field_and_the_frozen_one_when_paused(
     assert len(app.visible) < len(frozen)
     for _ in range(3):
         app.step()
-    press(app, inp, "W")
-    stem = app.state.message.split("Saved: ")[1]
-    base = stem[:stem.index(".{")]
+    press(app, inp, "W")                                       # W does what w does
+    base = os.path.join(app.state.message.split("Saved: ")[1], "processes")
     doc = json.load(open(base + ".json", encoding="utf-8"))
     assert doc["paused"] is True and {r["pid"] for r in doc["processes"]} == frozen
     assert doc["system"]["mem_total"] > 0 and len(doc["system"]["cpu_pct"]) > 0
@@ -125,8 +126,8 @@ def test_snapshot_is_the_whole_table_every_field_and_the_frozen_one_when_paused(
     assert len(rows) == len(frozen)
     assert {"pid", "ppid", "name", "user", "rss", "vms", "cpu_pct", "cmdline", "mem_pct"} <= set(rows[0])
     assert {int(r["pid"]) for r in rows} == frozen
-    again = Answerer(app).answer({"cmd": "snapshot"})["paths"][0]     # the same second gets -2; the next
-    assert again != base + ".json" and os.path.exists(base + ".json")  # second a new stem (a slow runner)
+    again = Answerer(app).answer({"cmd": "snapshot"})["paths"][0]     # the same second gets -2, ...
+    assert again != base + ".json" and os.path.exists(base + ".json")  # a new folder, the old one kept
 
 
 def test_a_shots_dir_that_cannot_be_made_says_so_in_the_footer(tmp_path):
@@ -138,20 +139,22 @@ def test_a_shots_dir_that_cannot_be_made_says_so_in_the_footer(tmp_path):
     assert "error" in Answerer(app).answer({"cmd": "screenshot"})
 
 
-def test_ctl_screenshot_and_snapshot_through_the_ipc(tmp_path, capsys):
+def test_ctl_save_and_its_old_names_through_the_ipc(tmp_path, capsys):
     from py_htop import ctl
     app, _ = make(tmp_path)
     with ipc.serve(app) as server:
         t = threading.Thread(target=ipc.run_headless, args=(app, server),
                              kwargs={"until": time.monotonic() + 8}, daemon=True)
         t.start()
-        assert ctl.main(["--address", server.address, "screenshot"]) == 0
-        shot = capsys.readouterr().out.split()
-        assert ctl.main(["--address", server.address, "snapshot"]) == 0
-        snap = capsys.readouterr().out.split()
+        got = []
+        for cmd in ("save", "screenshot", "snapshot"):
+            assert ctl.main(["--address", server.address, cmd]) == 0
+            got.append(capsys.readouterr().out.split())
         ctl.main(["--address", server.address, "keys", "q"])
         t.join(10)
-    assert [p.rsplit(".", 1)[1] for p in shot + snap] == ["txt", "ans", "json", "csv"]
+    for paths in got:
+        assert [os.path.basename(p) for p in paths] == ["screen.txt", "screen.ans", "processes.json",
+                                                         "processes.csv"]
 
 
 # -- settings --------------------------------------------------------------------------------

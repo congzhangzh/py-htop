@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from py_htop.model import Proc
-from py_htop.ui.columns import BY_KEY
+from py_htop.ui.columns import ALL_BY_KEY, BY_KEY
 
 
 def matches(p: Proc, text: str) -> bool:
@@ -20,7 +20,7 @@ def visible(procs: list[Proc], sort: str, reverse: bool, filter: str = "",
         procs = [p for p in procs if matches(p, filter)]
     if user is not None:
         procs = [p for p in procs if p.user == user]
-    col = BY_KEY.get(sort, BY_KEY["cpu"])
+    col = ALL_BY_KEY.get(sort, BY_KEY["cpu"])
 
     def key(p: Proc) -> object:
         return col.sort(p, mem_total)

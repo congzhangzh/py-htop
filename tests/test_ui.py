@@ -69,7 +69,8 @@ def test_header_meters_and_list_columns():
     head = rows[app.layout["head_y"]]
     for col in ("PID", "USER", "PRI", "NI", "VIRT", "RES", "S", "CPU%", "MEM%", "TIME+", "Command"):
         assert col in head
-    assert "F1Help" in rows[-1] and "F10Quit" in rows[-1]
+    fbar = rows[app.layout["fkeys_y"]]
+    assert "F1Help" in fbar and "F10Quit" in fbar
 
 
 def test_every_row_is_exactly_the_screen_wide_with_cjk_and_emoji():
@@ -190,7 +191,7 @@ def test_filter_and_escape_clears_it():
     press(app, inp, "f4", *"bash")
     assert app.visible and all("bash" in p.name for p in app.visible)
     press(app, inp, "enter")
-    assert app.state.filter == "bash" and "[filter: bash]" in app.screen.text()[-1]
+    assert app.state.filter == "bash" and "[filter: bash]" in app.screen.text()[app.layout["fkeys_y"]]
     press(app, inp, "f4", "esc")
     assert app.state.filter == "" and len(app.visible) == 50
 
@@ -239,7 +240,7 @@ def test_signal_menu_sends_to_the_tagged_and_reports_refusals():
     assert [e[:3] for e in ops.log] == [("send", 6, 9), ("send", 7, 9)]
     assert app.state.message == (i18n.t(Reason.OTHER_USER) + " "
                                  + i18n.t("ops.n_refused", n=1, total=2))
-    assert app.state.message in app.screen.text()[-1]
+    assert app.state.message in app.screen.text()[app.layout["fkeys_y"]]
 
 
 def test_end_tree_goes_through_ops_end_tree():
@@ -309,7 +310,7 @@ def test_wheel_and_the_fkey_bar():
     press(app, inp, "N", Mouse(5, 15, "wheel_down"))
     assert app.state.selected == 3
     x = next(x0 for x0, _, k in app.layout["fkeys"] if k == "f5")
-    press(app, inp, Mouse(x, app.screen.rows - 1, "press"))
+    press(app, inp, Mouse(x, app.layout["fkeys_y"], "press"))
     assert app.state.tree
 
 
@@ -459,7 +460,7 @@ def test_meters_fit_any_core_count_and_size(cores, size):
     rows = app.screen.text()
     assert all(width(r) == size[0] for r in rows)
     assert app.layout["head_y"] <= size[1] // 2 + 2                # the list keeps its room
-    assert app.layout["list_rows"] >= 3 and rows[-1].startswith("F1")
+    assert app.layout["list_rows"] >= 2 and rows[app.layout["fkeys_y"]].startswith("F1")   # the tab bar takes a row
     meters = "\n".join(rows[:app.layout["head_y"]])
     assert "Mem[" in meters and "Uptime" in meters
     for line in rows[:app.layout["head_y"]]:                      # no number cut in a bar
@@ -638,7 +639,7 @@ def test_network_meter_drawn_and_not_drawn():
     assert "Network: rx: 1.23 MiB/s  tx: 45.6 KiB/s" in text(app)
     sysi = SystemInfo(cpu_pct=[5.0], mem_total=1 << 30, uptime=59)
     app, _ = make(collector=OneShot([Proc(1, 0, "init", user="root")], sysi))
-    assert "Network" not in text(app)
+    assert "Network:" not in text(app)
 
 
 # -- the GPU meters and the GPU% column -------------------------------------------------------
@@ -670,12 +671,13 @@ def test_gpu_names_are_shortened():
 def test_gpu_meters_wide_in_columns_three_and_four():
     app, _ = _gpu_app(_gpus(), (200, 40))
     rows = app.screen.text()
-    assert rows[0].index("GPU0[") >= 100 and "NVIDIA RTX 5070" in rows[0]   # column 3
-    assert "23.5%" in rows[0]
-    assert rows[1].index("VRAM[") >= 100 and "1.20G/8.00G" in rows[1]
-    c4 = rows[0].index("GPU1[")
-    assert c4 > rows[0].index("GPU0[") + 40 and "AMD 610M" in rows[0]      # column 4
-    assert "N/A" in rows[0][c4:]                                           # unknown use
+    assert rows[0].index("NVIDIA RTX 5070") >= 100                        # the title, column 3
+    assert rows[1].index("GPU0[") >= 100 and "23.5%" in rows[1]
+    assert rows[2].index("VRAM[") >= 100 and "1.20G/8.00G" in rows[2]
+    c4 = rows[0].index("AMD 610M")
+    assert c4 > rows[1].index("GPU0[") + 40                                # its own column 4
+    assert rows[1].index("GPU1[") == c4 and "N/A" in rows[1][c4:]          # unknown use
+    assert "NVIDIA" not in rows[1] and "AMD" not in rows[1]                # no name on the bar rows
     assert not any("VRAM" in r[c4:] for r in rows[:6])                     # no memory known: no row
     assert rows[0].lstrip().startswith("0[") and "Mem[" in text(app)        # CPU keeps the left
     assert all(width(r) == 200 for r in rows)
@@ -685,10 +687,9 @@ def test_gpu_meters_narrow_under_the_cpu_bars():
     app, _ = _gpu_app(_gpus(), (100, 40))
     rows = app.screen.text()
     swp = next(i for i, r in enumerate(rows) if r.startswith("Swp["))
-    assert rows[swp + 1].startswith("GPU0[") and "23.5%" in rows[swp + 1]
-    assert rows[swp + 2].startswith("VRAM[") and "1.20G/8.00G" in rows[swp + 2]
-    assert rows[swp + 3].startswith("GPU1[") and "N/A" in rows[swp + 3]
-    assert "Uptime" in text(app)
+    assert "NVIDIA RTX 5070[" in rows[swp + 1] and "23.5%" in rows[swp + 1]   # one line, name as label
+    assert "AMD 610M[" in rows[swp + 2] and "N/A" in rows[swp + 2]
+    assert "VRAM" not in "".join(rows[swp + 1:swp + 3]) and "Uptime" in text(app)
     assert "GPU1[" not in rows[0]
 
 
@@ -697,7 +698,7 @@ def test_no_gpu_header_is_what_it_was():
         app, _ = _gpu_app([], size)
         body = text(app)
         assert "GPU" not in body and "VRAM" not in body
-        assert app.layout["head_y"] == 5           # 2 core rows, Mem, Swp, 2 lines, a blank: as before
+        assert app.layout["tab_y"] == 5 and app.layout["head_y"] == 6   # the header as before, then the tab bar
 
 
 def test_gpu_column_shown_only_when_there_are_gpus_and_a_gpu_pct():

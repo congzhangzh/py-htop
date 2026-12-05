@@ -8,7 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from py_htop.model import Proc
+from py_htop.model import Nic, Proc
+from py_htop.term.text import fit
 
 
 def mem(b: int) -> str:
@@ -85,6 +86,68 @@ COLUMNS: list[Column] = [
            lambda p, _: (p.cmdline or p.name).lower(), numeric=False),
 ]
 BY_KEY = {c.key: c for c in COLUMNS}
+
+
+def size(b: int | float | None) -> str:
+    """A byte count for the I/O and Network tabs: 0B, 512B, 1.5K, 23.4M, 1.02G (three significant
+    digits, K = KiB); None (unknown) is an ASCII "-" (one cell: U+2014 is two in a CJK terminal)."""
+    if b is None:
+        return "-"
+    b = max(float(b), 0.0)
+    if b < 1024:
+        return f"{int(b)}B"
+    for unit in "KMGTP":
+        b /= 1024
+        if b < 1000 or unit == "P":
+            return (f"{b:.2f}" if b < 10 else f"{b:.1f}" if b < 100 else f"{b:.0f}") + unit
+    return "?"
+
+
+def per_s(b: float | None) -> str:
+    return "-" if b is None else size(b) + "/s"
+
+
+def _none_low(v):
+    return -1.0 if v is None else v
+
+
+# the I/O tab: the same process list, the columns that matter for disk (and other) I/O; pid, user
+# and command are the process columns themselves, so the sort keys agree across the tabs
+IO_COLUMNS: list[Column] = [
+    BY_KEY["pid"], BY_KEY["user"],
+    Column("rrate", "col.rrate", 10, ">", lambda p, _: per_s(p.io_read_rate),
+           lambda p, _: _none_low(p.io_read_rate)),
+    Column("wrate", "col.wrate", 10, ">", lambda p, _: per_s(p.io_write_rate),
+           lambda p, _: _none_low(p.io_write_rate)),
+    Column("rtotal", "col.rtotal", 8, ">", lambda p, _: size(p.io_read),
+           lambda p, _: _none_low(p.io_read)),
+    Column("wtotal", "col.wtotal", 8, ">", lambda p, _: size(p.io_write),
+           lambda p, _: _none_low(p.io_write)),
+    BY_KEY["command"],
+]
+IO_BY_KEY = {c.key: c for c in IO_COLUMNS}
+ALL_BY_KEY = {**BY_KEY, **IO_BY_KEY}      # every sort key of the list tabs
+
+
+def addr_text(addrs: list[str], w: int) -> str:
+    """The first address, then "+N" when there are more (the +N is never cut: the address is)."""
+    if not addrs:
+        return ""
+    more = f" +{len(addrs) - 1}" if len(addrs) > 1 else ""
+    return fit(addrs[0], max(w - len(more), 1)).rstrip() + more
+
+
+# the Network tab: one row per interface (title i18n key, width, align, cell(nic, width) -> text)
+NIC_COLUMNS: list[tuple[str, int, str, Callable[[Nic, int], str]]] = [
+    ("col.nic", 12, "<", lambda n, w: n.name),
+    ("col.addr", 26, "<", lambda n, w: addr_text(n.addrs, w)),
+    ("col.link", 5, "<", lambda n, w: "?" if n.up is None else ("up" if n.up else "down")),
+    ("col.rxs", 10, ">", lambda n, w: per_s(n.rx_rate)),
+    ("col.txs", 10, ">", lambda n, w: per_s(n.tx_rate)),
+    ("col.rx", 8, ">", lambda n, w: size(n.rx)),
+    ("col.tx", 8, ">", lambda n, w: size(n.tx)),
+    ("col.speed", 9, ">", lambda n, w: f"{n.speed_mbps}Mb/s" if n.speed_mbps else "-"),
+]
 
 _os_pid_digits: int | None = None
 

@@ -9,7 +9,8 @@ $XDG_CONFIG_HOME/py-htop/settings.toml (default ~/.config). It holds:
     reverse = true       # high to low
     tree = false
     columns = ["pid", "user", "cpu", "command"]   # shown, in table order (default: all)
-    shots_dir = "~/shots"   # where screenshots and snapshots go (default: the current directory)
+    tab = "io"           # the tab at start: processes, io or network (Tab cycles)
+    shots_dir = "~/shots"   # where Save Info (w) puts its dated folders (default: the current directory)
 
 A missing or broken file is no settings at all: the program never fails to start over it (a
 broken file, or an entry of the wrong kind, is named in the footer). `Y` rewrites only the
@@ -19,6 +20,8 @@ from __future__ import annotations
 
 import os
 import sys
+
+TABS = ("processes", "io", "network")
 
 # os.path, not pathlib: pathlib costs ~4 ms of the start (the target is 300 ms to the first frame)
 
@@ -88,6 +91,11 @@ def apply(app, data: dict) -> list[str]:
             st.columns = tuple(c.key for c in COLUMNS if c.key in cols)
         else:
             bad.append("columns")
+    if "tab" in data:
+        if data["tab"] in TABS:
+            st.tab = data["tab"]
+        else:
+            bad.append("tab")
     if "shots_dir" in data:
         if isinstance(data["shots_dir"], str):
             app.shots_dir = os.path.expanduser(data["shots_dir"])
@@ -114,7 +122,7 @@ def save(app, env: dict[str, str] | None = None) -> str:
     st = app.state
     from py_htop.ui.view import shown
     new = {"delay": max(1, round(app.interval * 10)), "sort": st.sort, "reverse": st.reverse,
-           "tree": st.tree, "columns": list(st.columns or tuple(c.key for c in shown(st, app.snap)))}
+           "tree": st.tree, "tab": st.tab, "columns": list(st.columns or tuple(c.key for c in shown(st, app.snap)))}
     if app.shots_dir:
         new["shots_dir"] = app.shots_dir
     p = path(env)
