@@ -68,7 +68,7 @@ def test_app_keys_and_refusal():
     inp.push(Key("N"))                       # sort by PID, ascending
     app.step()
     assert app.visible[0].pid == 1
-    inp.push(*[Key("down")] * 6, Key("f9"))  # select PID 7, which FakeOps refuses
+    inp.push(*[Key("down")] * 6, Key("f9"), Key("enter"))  # PID 7, which FakeOps refuses: TERM
     app.step()
     assert app.state_dict()["selected_pid"] == 7
     assert ops.log[-1][:2] == ("send", 7)

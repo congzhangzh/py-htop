@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fake", action="store_true",
                     help="fake processes and operations that touch nothing (the UI without data)")
     ap.add_argument("--lang", default=None, help="the language: en, zh, ja, fr")
+    ap.add_argument("-d", "--delay", type=int, default=15, metavar="TENTHS",
+                    help="the refresh interval in tenths of a second (as htop; default 15)")
+    ap.add_argument("--debug", action="store_true", help="open with the debug overlay shown")
     a = ap.parse_args(argv)
     if a.version:
         print(version())
@@ -61,10 +64,37 @@ def main(argv: list[str] | None = None) -> int:
         cols, rows = (int(v) for v in a.screen.lower().split("x"))
         app = App(col, default_ops(fake=True), ScriptedInput(size=(cols, rows)), None, PLAIN,
                   interval=0.0)
+        app.state.overlay = a.debug
         app.step()
         app.step()                       # the second has CPU % from two snapshots
         out.write("\n".join(r.rstrip() for r in app.screen.text()) + "\n")
         return 0
-    print("py-htop: the interactive screen is not built yet; try --screen or --once",
-          file=sys.stderr)
-    return 2
+    return _interactive(col, a)
+
+
+def _interactive(col, a) -> int:
+    """The terminal app: term.open() (comp-term) gives the input, the renderer and the caps;
+    the App owns renderer.start()/stop(); Terminal.close() restores the rest on every path."""
+    from py_htop import term
+    from py_htop.app import App
+    from py_htop.ops import default_ops
+    if not hasattr(term, "open"):
+        print("py-htop: this build has no terminal backend yet; try --screen or --once",
+              file=sys.stderr)
+        return 2
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("py-htop: needs a terminal (stdin and stdout); try --once or --screen",
+              file=sys.stderr)
+        return 2
+    tm = term.open()
+    try:
+        app = App(col, default_ops(fake=a.fake), tm.input, tm.renderer, tm.caps,
+                  interval=max(a.delay, 1) / 10.0)
+        app.state.overlay = a.debug
+        app.run()
+    except KeyboardInterrupt:          # Ctrl+C: read() raises it (comp-term); leave quietly
+        return 130
+    finally:
+        tm.close()
+        col.close()
+    return 0

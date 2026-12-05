@@ -1,0 +1,386 @@
+"""The app and its UI, headless: the screen as text, the keys and the mouse, the menus, every
+refusal in the footer, the tree, the loop that never spins."""
+import io
+
+import pytest
+
+from py_htop import i18n
+from py_htop.app import App
+from py_htop.collect.fake import FakeCollector
+from py_htop.model import Proc, Snapshot, SystemInfo
+from py_htop.ops import FakeOps, Reason, Result
+from py_htop.term.caps import PLAIN
+from py_htop.term.input import Key, Mouse, Resize, ScriptedInput
+from py_htop.term.text import width
+from py_htop.ui import columns, listing
+
+
+@pytest.fixture(autouse=True)
+def _english():
+    i18n.set_lang("en")
+    yield
+    i18n.set_lang("en")
+
+
+def make(n=50, size=(100, 30), ops=None, collector=None):
+    inp = ScriptedInput(size=size)
+    app = App(collector or FakeCollector(n=n), ops or FakeOps(), inp, None, PLAIN, interval=0.0)
+    app.step()
+    return app, inp
+
+
+def press(app, inp, *keys):
+    inp.push(*[Key(k) if isinstance(k, str) else k for k in keys])
+    app.step()
+
+
+def text(app):
+    return "\n".join(app.screen.text())
+
+
+class OneShot:
+    """A collector with fixed processes, for exact checks."""
+    name = "oneshot"
+
+    def __init__(self, procs, system=None):
+        self.procs, self.system = procs, system or SystemInfo(cpu_pct=[10.0, 20.0],
+                                                               mem_total=8 << 30)
+
+    def collect(self):
+        return Snapshot([Proc(**vars_(p)) for p in self.procs], self.system, 1.0, 0.1, self.name)
+
+    def close(self):
+        pass
+
+
+def vars_(p):
+    return {f: getattr(p, f) for f in p.__slots__}
+
+
+# -- the screen ------------------------------------------------------------------------------
+def test_header_meters_and_list_columns():
+    app, _ = make()
+    rows = app.screen.text()
+    assert rows[0].lstrip().startswith("0[") and "4[" in rows[0]    # two columns of cores
+    body = text(app)
+    for word in ("Mem[", "Swp[", "Tasks: 50", "Load average: 0.42", "Uptime: 1 day"):
+        assert word in body
+    head = rows[app.layout["head_y"]]
+    for col in ("PID", "USER", "PRI", "NI", "VIRT", "RES", "S", "CPU%", "MEM%", "TIME+", "Command"):
+        assert col in head
+    assert "F1Help" in rows[-1] and "F10Quit" in rows[-1]
+
+
+def test_every_row_is_exactly_the_screen_wide_with_cjk_and_emoji():
+    app, _ = make(n=60)
+    for r in app.screen.text():
+        assert width(r) == app.screen.cols
+
+
+def test_no_load_average_where_the_os_has_none():
+    sysi = SystemInfo(cpu_pct=[5.0], mem_total=1 << 30, load=None, uptime=59)
+    app, _ = make(collector=OneShot([Proc(1, 0, "init", user="root")], sysi))
+    assert "Load average" not in text(app) and "Uptime: 00:00:59" in text(app)
+
+
+def test_pending_user_and_command_and_denied_numbers():
+    procs = [Proc(1, 0, "init", user=None, cmdline=None, rss=5 << 20),
+             Proc(2, 1, "secret", user="other", cmdline="/x", rss=7 << 20, denied=True)]
+    app, inp = make(collector=OneShot(procs))
+    press(app, inp, "N")
+    y = app.layout["list_y"]
+    r1, r2 = app.screen.text()[y], app.screen.text()[y + 1]
+    assert "…" in r1 and "init" in r1                      # pending user and command line
+    assert r2.split()[4:6] == ["-", "-"] and "/x" in r2    # VIRT RES refused: "-", not 0
+
+
+def test_formats_as_htop():
+    assert columns.mem(5 << 20) == "5120" and columns.mem(200 << 20) == "200M"
+    assert columns.mem(int(12.3 * (1 << 30))) == "12.3G"
+    assert columns.time_plus(61.5) == "1:01.50" and columns.time_plus(3 * 3600 + 5) == "3h00:05"
+    assert columns.time_plus(150 * 3600) == "150h"
+    assert columns.pct(12.34) == "12.3" and columns.pct(250.0) == "250"
+
+
+# -- keys ------------------------------------------------------------------------------------
+def test_move_tag_and_untag():
+    app, inp = make()
+    press(app, inp, "N", "down", "down", "space", "space")
+    assert app.state.tagged == {3, 4} and app.state_dict()["selected_pid"] == 5
+    press(app, inp, "end")
+    assert app.state_dict()["selected_pid"] == 50
+    press(app, inp, "home", "U")
+    assert app.state_dict()["selected_pid"] == 1 and not app.state.tagged
+
+
+def test_selection_follows_the_process_when_the_list_resorts():
+    app, inp = make()
+    press(app, inp, "N", "down", "down")
+    assert app.state_dict()["selected_pid"] == 3
+    press(app, inp, "I")                                   # reversed: pid 3 moves near the end
+    assert app.state_dict()["selected_pid"] == 3 and app.state.selected == 47
+
+
+def test_sort_keys():
+    app, inp = make()
+    press(app, inp, "M")
+    rss = [p.rss for p in app.visible]
+    assert rss == sorted(rss, reverse=True)
+    press(app, inp, "T")
+    t = [p.cpu_time for p in app.visible]
+    assert t == sorted(t, reverse=True)
+
+
+def test_sort_menu():
+    app, inp = make()
+    press(app, inp, "f6")
+    assert app.state.mode == "sort" and "Sort by" in text(app)
+    press(app, inp, "home", "down", "enter")                # USER
+    assert app.state.sort == "user" and app.state.mode == "list"
+
+
+def test_search_jumps_and_f3_finds_the_next():
+    app, inp = make()
+    press(app, inp, "N", "f3", *"nginx")
+    assert app.visible[app.state.selected].name == "nginx"
+    first = app.state_dict()["selected_pid"]
+    press(app, inp, "f3")
+    assert app.state_dict()["selected_pid"] > first
+    press(app, inp, "enter")
+    assert app.state.mode == "list"
+    press(app, inp, "f3", *"zzz")
+    assert "No process matches" in app.state.message
+
+
+def test_filter_and_escape_clears_it():
+    app, inp = make()
+    press(app, inp, "f4", *"bash")
+    assert app.visible and all("bash" in p.name for p in app.visible)
+    press(app, inp, "enter")
+    assert app.state.filter == "bash" and "[filter: bash]" in app.screen.text()[-1]
+    press(app, inp, "f4", "esc")
+    assert app.state.filter == "" and len(app.visible) == 50
+
+
+def test_user_menu():
+    app, inp = make()
+    press(app, inp, "u")
+    assert app.menu_items[0] is None and "bob" in app.menu_items
+    i = app.menu_items.index("bob")
+    press(app, inp, *["down"] * i, "enter")
+    assert {p.user for p in app.visible} == {"bob"}
+
+
+def test_tree_prefixes_and_fold():
+    procs = [Proc(1, 0, "init", user="r", cmdline="init"), Proc(2, 1, "a", user="r", cmdline="a"),
+             Proc(3, 1, "b", user="r", cmdline="b"), Proc(4, 2, "c", user="r", cmdline="c")]
+    vis, pre = listing.visible(procs, "pid", False, tree=True)
+    assert [p.pid for p in vis] == [1, 2, 4, 3]
+    assert pre == {1: "", 2: "├─ ", 4: "│  └─ ", 3: "└─ "}
+    vis, pre = listing.visible(procs, "pid", False, tree=True, folded={2})
+    assert [p.pid for p in vis] == [1, 2, 3] and pre[2] == "├+ "
+    # a ppid cycle is still shown
+    cyc = [Proc(5, 6, "x"), Proc(6, 5, "y")]
+    assert {p.pid for p in listing.visible(cyc, "pid", False, tree=True)[0]} == {5, 6}
+
+
+def test_tree_keys():
+    app, inp = make()
+    press(app, inp, "t", "N")
+    assert app.state.tree and "├─" in text(app)
+    n = len(app.visible)
+    press(app, inp, "home", "-")
+    assert len(app.visible) == 1
+    press(app, inp, "+")
+    assert len(app.visible) == n
+
+
+# -- operations: every refusal shows -----------------------------------------------------------
+def test_signal_menu_sends_to_the_tagged_and_reports_refusals():
+    ops = FakeOps()
+    app, inp = make(ops=ops)
+    press(app, inp, "N", *["down"] * 5, "space", "space")  # tag 6 and 7 (7 is refused)
+    press(app, inp, "k")
+    assert app.state.mode == "signal" and "Send signal" in text(app)
+    press(app, inp, "down", "enter")                       # KILL
+    assert [e[:3] for e in ops.log] == [("send", 6, 9), ("send", 7, 9)]
+    assert app.state.message == (i18n.t(Reason.OTHER_USER) + " "
+                                 + i18n.t("ops.n_refused", n=1, total=2))
+    assert app.state.message in app.screen.text()[-1]
+
+
+def test_end_tree_goes_through_ops_end_tree():
+    class WinOps(FakeOps):
+        def signals(self):
+            from py_htop.ops import Signal
+            return [Signal("win.end", 0), Signal("win.end_tree", -1)]
+    ops = WinOps()
+    app, inp = make(ops=ops)
+    press(app, inp, "N", "f9", "down", "enter")
+    assert ops.log == [("end_tree", 1, None)]
+
+
+def test_nice_is_relative_to_the_current_value():
+    ops = FakeOps()
+    app, inp = make(ops=ops)
+    press(app, inp, "N", "f7", "f8")
+    nice = app.visible[0].nice                             # pid 1's nice is -2
+    assert ops.log == [("nice", 1, nice - 1), ("nice", 1, nice + 1)]
+
+
+def test_nice_on_a_vanished_process_says_so():
+    app, inp = make()
+    press(app, inp, "N", "space")
+    app.snap.procs = [p for p in app.snap.procs if p.pid != 1]
+    app.visible = [p for p in app.visible if p.pid != 1]
+    inp.push(Key("f8"))
+    for ev in inp.read(0):
+        app.handle(ev)
+    assert app.state.message == i18n.t(Reason.GONE)
+
+
+def test_affinity_menu():
+    ops = FakeOps()
+    app, inp = make(ops=ops)
+    press(app, inp, "N", "a")
+    assert app.state.mode == "affinity" and app.affinity[:4] == [True] * 4
+    press(app, inp, "space", "enter")                       # drop CPU 0
+    assert ops.log[-1] == ("affinity", 1, (1, 2, 3))
+
+
+def test_affinity_refused_reading_is_reported():
+    class NoAff(FakeOps):
+        def get_affinity(self, pid):
+            return Result(pid, False, Reason.UNSUPPORTED)
+    app, inp = make(ops=NoAff())
+    press(app, inp, "a")
+    assert app.state.mode == "list" and app.state.message == i18n.t(Reason.UNSUPPORTED)
+
+
+# -- mouse -------------------------------------------------------------------------------------
+def test_click_selects_a_row_and_a_header_sorts():
+    app, inp = make()
+    press(app, inp, "N")
+    y = app.layout["list_y"]
+    press(app, inp, Mouse(10, y + 4, "press"))
+    assert app.state_dict()["selected_pid"] == 5
+    x = next(x0 for x0, _, k in app.layout["cols"] if k == "mem")
+    press(app, inp, Mouse(x + 1, app.layout["head_y"], "press"))
+    assert app.state.sort == "mem" and app.state.reverse
+    press(app, inp, Mouse(x + 1, app.layout["head_y"], "press"))
+    assert app.state.sort == "mem" and not app.state.reverse
+
+
+def test_wheel_and_the_fkey_bar():
+    app, inp = make()
+    press(app, inp, "N", Mouse(5, 15, "wheel_down"))
+    assert app.state.selected == 3
+    x = next(x0 for x0, _, k in app.layout["fkeys"] if k == "f5")
+    press(app, inp, Mouse(x, app.screen.rows - 1, "press"))
+    assert app.state.tree
+
+
+def test_click_in_a_menu_chooses():
+    app, inp = make()
+    press(app, inp, "f6")
+    mx, my, mw, first = app.layout["menu"]
+    press(app, inp, Mouse(2, my + 0, "press"))             # the first entry: PID
+    assert app.state.sort == "pid" and app.state.mode == "list"
+
+
+# -- help, overlay, resize, the loop ----------------------------------------------------------
+def test_help_and_overlay_and_quit():
+    app, inp = make()
+    press(app, inp, "f1")
+    assert "keys and mouse" in text(app)
+    press(app, inp, "x")
+    assert app.state.mode == "list"
+    press(app, inp, "f12")
+    assert "own cpu" in text(app)
+    press(app, inp, "D", "q")
+    assert not app.state.overlay and app.state.quit
+
+
+def test_resize():
+    app, inp = make()
+    press(app, inp, Resize(60, 15))
+    assert len(app.screen.text()) == 15 and all(width(r) == 60 for r in app.screen.text())
+
+
+def test_tiny_screens_never_crash():
+    for size in ((1, 1), (10, 3), (20, 7), (40, 10)):
+        app, inp = make(size=size)
+        press(app, inp, "f6", "esc", "f9", "esc", "f1", "x", "f3", "a", "esc")
+
+
+def test_step_draws_only_when_something_changed():
+    inp = ScriptedInput(size=(80, 24))
+    app = App(FakeCollector(n=10), FakeOps(), inp, None, PLAIN, interval=60.0)
+    assert app.step() is True                              # the first frame
+    assert app.step() is False                             # nothing new: no frame
+    inp.push(Key("down"))
+    assert app.step() is True
+
+
+def test_run_waits_on_input_and_restores_the_terminal():
+    class Blocking(ScriptedInput):
+        def __init__(self):
+            super().__init__(size=(80, 24))
+            self.timeouts = []
+
+        def read(self, timeout):
+            self.timeouts.append(timeout)
+            if len(self.timeouts) == 3:
+                return [Key("q")]
+            return []
+
+    class Rec:
+        def __init__(self):
+            self.calls = []
+
+        def start(self):
+            self.calls.append("start")
+
+        def present(self, screen):
+            self.calls.append("present")
+            return 0
+
+        def stop(self):
+            self.calls.append("stop")
+
+    inp, ren = Blocking(), Rec()
+    app = App(FakeCollector(n=10), FakeOps(), inp, ren, PLAIN, interval=5.0)
+    app.run()
+    assert ren.calls[0] == "start" and ren.calls[-1] == "stop"
+    assert all(t > 4.0 for t in inp.timeouts[1:])           # waits for the next collection
+
+
+def test_run_restores_the_terminal_on_a_crash():
+    class Boom(ScriptedInput):
+        def read(self, timeout):
+            raise KeyboardInterrupt
+
+    stops = []
+
+    class Rec:
+        def start(self): pass
+        def present(self, s): return 0
+        def stop(self): stops.append(1)
+
+    app = App(FakeCollector(n=5), FakeOps(), Boom(size=(80, 24)), Rec(), PLAIN)
+    with pytest.raises(KeyboardInterrupt):
+        app.run()
+    assert stops == [1]
+
+
+def test_screen_flag_with_debug(capsys):
+    from py_htop import main
+    assert main(["--screen", "100x30", "--fake", "--debug"]) == 0
+    assert "own cpu" in capsys.readouterr().out
+
+
+def test_interactive_needs_a_terminal(capsys, monkeypatch):
+    from py_htop import main
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert main(["--fake"]) == 2
+    assert "py-htop:" in capsys.readouterr().err
