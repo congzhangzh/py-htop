@@ -26,6 +26,24 @@ class Proc:
     cpu_pct: float = 0.0         # filled by collect.rates from two snapshots, not by a collector
     denied: bool = False         # the OS refused us its numbers (memory, CPU): shown as such
     gpu_pct: float | None = None  # GPU use, 100 = one engine busy; None: unknown (no GPU data)
+    io_read: int | None = None    # bytes read since it started (storage and other I/O as the OS counts it);
+    io_write: int | None = None   # bytes written; None: unknown, io_why says why
+    io_why: str = ""              # why io_read/io_write are None ("denied": another user's, "n/a": the OS has none)
+    io_read_rate: float | None = None   # bytes/s, filled by collect.rates from two snapshots
+    io_write_rate: float | None = None
+
+
+@dataclass(slots=True)
+class Nic:
+    """One network interface, for the Network tab (loopback included, marked by its name)."""
+    name: str
+    addrs: list[str] = field(default_factory=list)   # IPv4 and IPv6 addresses, as text
+    up: bool | None = None       # the link is up; None: unknown
+    rx: int = 0                  # bytes received since boot
+    tx: int = 0                  # bytes sent
+    rx_rate: float = 0.0         # bytes/s, filled by collect.rates from two snapshots
+    tx_rate: float = 0.0
+    speed_mbps: int | None = None  # link speed; None or 0: unknown
 
 
 @dataclass(slots=True)
@@ -58,6 +76,7 @@ class SystemInfo:
     net_at: float = 0.0          # time.monotonic() of the counters' read when it can be older
                                  # than the snapshot (psutil's, read at most once a second); 0: the snapshot's
     gpus: list[Gpu] = field(default_factory=list)         # empty: no GPU known (optional data)
+    nics: list[Nic] = field(default_factory=list)         # the Network tab's rows; empty: not known
 
 
 @dataclass(slots=True)
