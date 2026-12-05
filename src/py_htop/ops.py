@@ -14,6 +14,34 @@ from enum import StrEnum
 from typing import Protocol
 
 
+# Windows' priority classes on the nice scale (-20..19), one table for the collectors (Proc.nice)
+# and the operations (set_nice picks the nearest class, one class per F7 / F8 step).
+WIN_CLASS_NICE: dict[int, int] = {
+    0x100: -20,    # REALTIME_PRIORITY_CLASS (needs administrator, else Windows gives HIGH)
+    0x80: -10,     # HIGH_PRIORITY_CLASS
+    0x8000: -5,    # ABOVE_NORMAL_PRIORITY_CLASS
+    0x20: 0,       # NORMAL_PRIORITY_CLASS
+    0x4000: 10,    # BELOW_NORMAL_PRIORITY_CLASS
+    0x40: 19,      # IDLE_PRIORITY_CLASS
+}
+
+_BY_NICE = sorted(WIN_CLASS_NICE.items(), key=lambda kv: kv[1])     # REALTIME (-20) … IDLE (19)
+
+
+def win_class_for(nice: int, current: int | None = None) -> int:
+    """The Windows priority class for a nice value. The nearest class wins; but when that is
+    the class it has now and the nice asked differs from that class's own, move one class
+    that way, so F7 / F8 (nice -1 / +1 from the shown value) always change something."""
+    nice = max(-20, min(19, int(nice)))
+    best = min(_BY_NICE, key=lambda kv: (abs(kv[1] - nice), kv[1]))
+    if current in WIN_CLASS_NICE and best[0] == current and nice != WIN_CLASS_NICE[current]:
+        i = _BY_NICE.index(best)
+        j = i - 1 if nice < WIN_CLASS_NICE[current] else i + 1
+        if 0 <= j < len(_BY_NICE):
+            best = _BY_NICE[j]
+    return best[0]
+
+
 class Reason(StrEnum):
     """Why an operation did not happen: each value is an i18n key (catalog: ops.*)."""
     OTHER_USER = "ops.other_user"        # another user's process
@@ -89,7 +117,12 @@ class FakeOps:
 
 
 def default_ops(fake: bool = False) -> Ops:
+    """The real operations of this OS (FakeOps with fake=True: touches nothing)."""
     if fake:
         return FakeOps()
-    # comp-ops replaces this with the real one per OS (psutil + native where needed)
-    return FakeOps()
+    import sys
+    if sys.platform == "win32":
+        from py_htop.ops_windows import WindowsOps
+        return WindowsOps()
+    from py_htop.ops_posix import PosixOps
+    return PosixOps()
