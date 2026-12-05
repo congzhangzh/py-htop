@@ -65,8 +65,10 @@ def ctl_command(argv: list[str]) -> list[str]:
 
 CTL: list[str] = []                                  # set by main(): importable for tests
 SERVER_PID = 0
-_RANGE = re.compile(r"(?<![\d.\-])(\d+)-(\d+)\[")
-_ONE = re.compile(r"(?<![\w.\-])(\d+)\[")
+# A CPU label stands alone: the line start, a `]` or two spaces before it, never a word: "NVIDIA RTX 5070["
+# (a GPU row labelled by its card name) is not core 5070, nor is "GPU0[".
+_RANGE = re.compile(r"(?:^|\]|\s\s|^\s)\s*(\d+)-(\d+)\[")
+_ONE = re.compile(r"(?:^|\]|\s\s|^\s)\s*(\d+)\[")
 
 
 def meter_cores(rows: list[str]) -> list[int]:

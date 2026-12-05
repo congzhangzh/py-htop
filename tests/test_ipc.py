@@ -305,3 +305,16 @@ def test_mesh_check_reads_the_cpu_meters():
         app.step()
         assert mc.meter_cores(app.screen.text()) == list(range(n)), (n, app.screen.text()[:8])
     assert mc.meter_cores(["  0[||  3.0%   1[|  2.0%", "Mem[|| 1G/2G]", " PID USER Command"]) == [0, 1]
+
+
+def test_mesh_check_does_not_read_a_gpu_name_ending_in_digits_as_a_core():
+    """A narrow screen labels a GPU row by its card name: "NVIDIA RTX 5070[" is not core 5070 (20261205.10's
+    first Windows mesh run counted 33 meters on a 32-core laptop)."""
+    import importlib.util
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parent.parent / "release" / "mesh_check.py"
+    spec = importlib.util.spec_from_file_location("mesh_check", path)
+    mesh_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mesh_check)
+    rows = ["  0[|| 6.5%]  1[| 3.0%]", "NVIDIA RTX 5070[|||   20.4%]", "AMD 610M[|  3.0%]", "  0-1[||]"]
+    assert mesh_check.meter_cores(rows) == [0, 0, 1, 1]
