@@ -94,4 +94,5 @@ CATALOG = {
     "net.no_match": "No connection matches the filter",
     "msg.not_here": "Not on the Adapters tab: press Tab to go back to a process list",
     "help.tabs": "switch the tab: Processes, I/O, Network (sockets), Adapters (or click its name)",
+    "key.threads": "Threads",
 }

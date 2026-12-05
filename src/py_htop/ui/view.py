@@ -524,7 +524,7 @@ def _buttons(app: "App") -> list[tuple[str, str, str]]:
     """Our own keys, as buttons after F1-F10: (label, i18n key, key sent when clicked)."""
     return [("Z", "key.resume" if app.state.paused else "key.pause", "Z"),
             ("w", "key.save_info", "w"), ("Y", "key.save_view", "Y"),
-            ("D", "key.stats", "D")]
+            ("D", "key.stats", "D"), ("H", "key.threads", "H")]
 
 
 def _span(entries: list[tuple[str, str, str]]) -> list[int]:
@@ -624,7 +624,8 @@ def _button_bar(app: "App", x: int, y: int, entries: list[tuple[str, str, str]])
         x0 = x
         x = s.put(x, y, label, FKEY)
         name = t(key)
-        x = s.put(x, y, fit(name, max(6, width(name))), KEY)
+        on = send == "H" and app.state.threads          # like Pause/Resume, it shows its state: lit while on
+        x = s.put(x, y, fit(name, max(6, width(name))), TAG if on else KEY)
         spans.append((x0, x, y, send))
         x += 1
     return x

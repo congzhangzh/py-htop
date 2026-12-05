@@ -1,0 +1,1 @@
+{"commit": "28d5a29", "dirty": false, "os": "linux", "machine": "x86_64", "python": "3.14.10", "size": [200, 50], "procs": 1000, "frames": 30, "changed": {"bytes": 3926, "present_ms": 1.18}, "unchanged": {"bytes": 0, "present_ms": 0.03}, "full": {"bytes": 7889, "present_ms": 1.53}, "draw_ms": 3.33}

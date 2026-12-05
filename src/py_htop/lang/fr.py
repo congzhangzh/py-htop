@@ -88,4 +88,5 @@ CATALOG = {
     "net.no_match": "Aucune connexion ne correspond au filtre",
     "msg.not_here": "Indisponible sur l'onglet Adaptateurs : Tab pour revenir à une liste de processus",
     "help.tabs": "changer d'onglet : Processus, E/S, Réseau (sockets), Adaptateurs (ou cliquer son nom)",
+    "key.threads": "Threads",
 }

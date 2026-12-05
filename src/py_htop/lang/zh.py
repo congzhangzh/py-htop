@@ -83,4 +83,5 @@ CATALOG = {
     "net.no_match": "没有符合过滤条件的连接",
     "msg.not_here": "网卡页不可用：按 Tab 回到进程列表",
     "help.tabs": "切换标签页：进程、I/O、网络（连接）、网卡（也可点击名称）",
+    "key.threads": "线程",
 }
