@@ -46,7 +46,9 @@ class FakeCollector:
             mem_total=16 << 30, mem_used=(6 << 30) + (self.rounds % 10) * (64 << 20),
             swap_total=4 << 30, swap_used=256 << 20, load=(0.42, 0.5, 0.61),
             uptime=123456.0 + self.rounds, tasks=len(procs),
-            threads=sum(p.threads for p in procs), running=sum(p.state == "R" for p in procs))
+            threads=sum(p.threads for p in procs), running=sum(p.state == "R" for p in procs),
+            net_rx=(5 << 20) + self.rounds * 1_300_000, net_tx=(1 << 20) + self.rounds * 46_000,
+            net_ok=True)
         # a virtual clock, one second a round, so CPU % reads the same however fast it runs
         return Snapshot(procs, system, float(self.rounds), (time.perf_counter() - t0) * 1000,
                         self.name)

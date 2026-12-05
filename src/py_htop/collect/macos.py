@@ -22,6 +22,7 @@ import sys
 import time
 
 from py_htop.collect._extras import Extras
+from py_htop.collect._net import psutil_totals
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 CTL_KERN, KERN_PROC, KERN_PROC_ALL, KERN_ARGMAX, KERN_PROCARGS2 = 1, 14, 0, 8, 49
@@ -195,9 +196,11 @@ class MacCollector:
             load = os.getloadavg()
         except OSError:
             load = None
+        net = psutil_totals()
         return SystemInfo(cpu_pct=pct, mem_total=self._mem_total, mem_used=used,
                           swap_total=sw_total, swap_used=sw_used, load=load,
-                          uptime=time.time() - self._boot)
+                          uptime=time.time() - self._boot, net_rx=net[0] if net else 0,
+                          net_tx=net[1] if net else 0, net_ok=net is not None)
 
     # -- the extras, off the refresh -------------------------------------------------------
     def _lookup(self, pid: int, key, hint) -> tuple[str, str]:

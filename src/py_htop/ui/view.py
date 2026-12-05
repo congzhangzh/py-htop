@@ -74,6 +74,18 @@ def human(b: float) -> str:
     return "?"
 
 
+def rate(bps: float) -> str:
+    """A network rate: 1.23 MiB/s, 45.6 KiB/s, 0 B/s (three significant digits)."""
+    if bps < 1024:
+        return f"{int(max(bps, 0))} B/s"
+    for unit in ("KiB", "MiB", "GiB", "TiB"):
+        bps /= 1024
+        if bps < 1000 or unit == "TiB":
+            return (f"{bps:.2f}" if bps < 10 else f"{bps:.1f}" if bps < 100 else f"{bps:.0f}") \
+                + f" {unit}/s"
+    return "?"
+
+
 def uptime(sec: float) -> str:
     d, rest = divmod(int(sec), 86400)
     h, rest = divmod(rest, 3600)
@@ -120,6 +132,8 @@ def _header(app: "App") -> int:
     if sysi.load is not None:
         right.append(t("hdr.load", a=sysi.load[0], b=sysi.load[1], c=sysi.load[2]))
     right.append(t("hdr.uptime", t=uptime(sysi.uptime)))
+    if sysi.net_ok:
+        right.append(t("hdr.net", rx=rate(sysi.net_rx_rate), tx=rate(sysi.net_tx_rate)))
     for i, line in enumerate(right):
         _label_line(app, half + 1, y + i, line, s.cols - half - 1)
     if app.state.paused:                      # in the blank row under the right-hand meters

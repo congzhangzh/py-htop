@@ -75,12 +75,17 @@ def _load(spec: str) -> Collector:
 
 
 def rates(prev: Snapshot | None, cur: Snapshot) -> None:
-    """Fill cur's Proc.cpu_pct from the CPU time used since prev (100 % = one core, as htop)."""
+    """Fill cur's Proc.cpu_pct from the CPU time used since prev (100 % = one core, as htop), and
+    the network rates (bytes/s) from the counters."""
     if prev is None:
         return
     dt = cur.taken - prev.taken
     if dt <= 0:
         return
+    a, b = prev.system, cur.system
+    if a.net_ok and b.net_ok:                 # a counter that went down (an interface left): 0
+        b.net_rx_rate = max(0, b.net_rx - a.net_rx) / dt
+        b.net_tx_rate = max(0, b.net_tx - a.net_tx) / dt
     before = {(p.pid, p.start_time): p.cpu_time for p in prev.procs}
     for p in cur.procs:
         t0 = before.get((p.pid, p.start_time))

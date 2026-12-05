@@ -45,6 +45,7 @@ CATALOG = {
     "help.affinity": "choisir les processeurs d'un processus", "help.overlay": "l'affichage de débogage",
     "help.help": "cette aide", "help.quit": "quitter", "help.mouse_keys": "Souris",
     "help.mouse": "cliquer une ligne pour la choisir, un en-tête pour trier, molette pour défiler",
+    "hdr.net": "Réseau : rx {rx}  tx {tx}",
     "hdr.paused": "EN PAUSE",
     "help.pause": "pause ou reprise : fige la liste et les jauges",
     "help.shots": "enregistrer l'écran (w) ou toute la table des processus (W) dans des fichiers",

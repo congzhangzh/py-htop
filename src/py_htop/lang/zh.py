@@ -40,6 +40,7 @@ CATALOG = {
     "help.affinity": "设置进程可以运行的 CPU", "help.overlay": "调试浮层",
     "help.help": "本帮助", "help.quit": "退出", "help.mouse_keys": "鼠标",
     "help.mouse": "点击一行选中它，点击列标题按它排序，滚轮滚动",
+    "hdr.net": "网络: 接收 {rx}  发送 {tx}",
     "hdr.paused": "已暂停",
     "help.pause": "暂停或继续：冻结列表和仪表",
     "help.shots": "把屏幕 (w) 或完整进程表 (W) 存成文件",

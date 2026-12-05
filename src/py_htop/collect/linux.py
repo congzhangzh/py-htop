@@ -22,6 +22,7 @@ import sys
 import time
 
 from py_htop.collect._extras import Extras
+from py_htop.collect._net import parse_proc_net_dev
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 _SPARE_FDS = 64   # left for everything else in the process
@@ -198,13 +199,18 @@ class LinuxCollector:
                 mem[k] = int(v.split()[0]) * 1024
         total = mem.get(b"MemTotal", 0)
         avail = mem.get(b"MemAvailable", mem.get(b"MemFree", 0))
+        try:
+            net = parse_proc_net_dev(self._read_meter("net/dev"))
+        except OSError:
+            net = None
         la = self._read_meter("loadavg").split()
         up = self._read_meter("uptime").split()
         return SystemInfo(cpu_pct=pct, mem_total=total, mem_used=total - avail,
                           swap_total=mem.get(b"SwapTotal", 0),
                           swap_used=mem.get(b"SwapTotal", 0) - mem.get(b"SwapFree", 0),
                           load=(float(la[0]), float(la[1]), float(la[2])),
-                          uptime=float(up[0]))
+                          uptime=float(up[0]), net_rx=net[0] if net else 0,
+                          net_tx=net[1] if net else 0, net_ok=net is not None)
 
     # -- the extras, off the refresh -------------------------------------------------------
     def _lookup(self, pid: int, key, hint) -> tuple[str, str]:

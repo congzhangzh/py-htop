@@ -40,6 +40,7 @@ CATALOG = {
     "help.affinity": "プロセスが使える CPU を設定", "help.overlay": "デバッグ表示",
     "help.help": "このヘルプ", "help.quit": "終了", "help.mouse_keys": "マウス",
     "help.mouse": "行をクリックで選択、列見出しをクリックで並べ替え、ホイールでスクロール",
+    "hdr.net": "ネットワーク: 受信 {rx}  送信 {tx}",
     "hdr.paused": "一時停止中",
     "help.pause": "一時停止と再開：リストとメーターを固定",
     "help.shots": "画面 (w) またはプロセス表全体 (W) をファイルに保存",
