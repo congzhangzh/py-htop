@@ -99,7 +99,7 @@ def test_settings_file_and_lang_order(tmp_path, monkeypatch):
 
 
 def test_settings_path(monkeypatch):
-    assert settings.path({"XDG_CONFIG_HOME": "/x"}).as_posix().endswith("/x/py-htop/settings.toml")
+    assert settings.path({"XDG_CONFIG_HOME": "/x"}).replace("\\", "/").endswith("/x/py-htop/settings.toml")
 
 
 @pytest.mark.parametrize("code", ["en", "zh", "ja", "fr"])

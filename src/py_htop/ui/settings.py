@@ -11,23 +11,24 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
+
+# os.path, not pathlib: pathlib costs ~4 ms of the start (the target is 300 ms to the first frame)
 
 
-def path(env: dict[str, str] | None = None) -> Path:
+def path(env: dict[str, str] | None = None) -> str:
     env = os.environ if env is None else env
     if env.get("PY_HTOP_CONFIG"):
-        return Path(env["PY_HTOP_CONFIG"])
+        return env["PY_HTOP_CONFIG"]
     if sys.platform == "win32" and env.get("APPDATA"):
-        return Path(env["APPDATA"]) / "py-htop" / "settings.toml"
-    base = env.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "py-htop" / "settings.toml"
+        return os.path.join(env["APPDATA"], "py-htop", "settings.toml")
+    base = env.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "py-htop", "settings.toml")
 
 
 def load(env: dict[str, str] | None = None) -> dict:
-    p = path(env)
     try:
-        data = p.read_bytes()
+        with open(path(env), "rb") as f:
+            data = f.read()
     except OSError:
         return {}
     import tomllib
