@@ -153,7 +153,8 @@ class _Req:
     t0: float = field(default_factory=time.monotonic)
     reply: dict | None = None
     done: threading.Event = field(default_factory=threading.Event)
-    dropped: bool = False
+    dropped: bool = False         # the client's thread gave up (under Server._lock)
+    claimed: bool = False         # poll() is answering it (under Server._lock)
 
 
 class Server:
@@ -167,6 +168,8 @@ class Server:
         self._waiting: list[_Req] = []
         self._conns: set = set()
         self._lock = threading.Lock()
+        self._unsent = 0                  # answers made by poll(), not yet written by their thread
+        self._sent = threading.Condition(self._lock)
         self.closed = False
         self.served = 0
         self._t = threading.Thread(target=self._accept_loop, name="py-htop-ipc", daemon=True)
@@ -187,6 +190,11 @@ class Server:
             if r.dropped:
                 continue
             if self.answerer.ready(r.req, now - r.t0):
+                with self._lock:
+                    if r.dropped:
+                        continue
+                    r.claimed = True
+                    self._unsent += 1
                 r.reply = self.answerer.answer(r.req)
                 r.done.set()
                 n += 1
@@ -201,7 +209,8 @@ class Server:
             return
         self.closed = True
         self.listener.close()
-        with self._lock:
+        with self._lock:                  # the answer to `q` still reaches its client
+            self._sent.wait_for(lambda: self._unsent <= 0, timeout=1.0)
             conns = list(self._conns)
         for c in conns:
             c.close()
@@ -246,7 +255,7 @@ class Server:
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
                     if line.strip():
-                        c.sendall(encode(self._ask(line)))
+                        self._reply(c, line)
                 if len(buf) > MAX_LINE:
                     c.sendall(encode({"error": f"a request longer than {MAX_LINE} bytes"}))
                     break
@@ -257,17 +266,33 @@ class Server:
                 self._conns.discard(c)
             c.close()
 
-    def _ask(self, line: bytes) -> dict:
+    def _reply(self, c, line: bytes) -> None:
+        answered = False
+        try:
+            out, answered = self._ask(line)
+            c.sendall(encode(out))
+        finally:
+            if answered:
+                with self._lock:
+                    self._unsent -= 1
+                    self._sent.notify_all()
+
+    def _ask(self, line: bytes) -> tuple[dict, bool]:
+        """The answer, and whether poll() made it (counted in _unsent until written)."""
         try:
             req = decode(line)
         except ValueError as e:
-            return {"error": f"not JSON: {e}"}
+            return {"error": f"not JSON: {e}"}, False
         r = _Req(req)
         self._q.put(r)
         if not r.done.wait(ANSWER_WAIT):
-            r.dropped = True
-            return {"error": f"the app did not answer within {ANSWER_WAIT:.0f} s (not polling?)"}
-        return r.reply or {"error": "no answer"}
+            with self._lock:
+                if not r.claimed:
+                    r.dropped = True
+                    return {"error": f"the app did not answer within {ANSWER_WAIT:.0f} s "
+                                     "(not polling?)"}, False
+            r.done.wait()                 # poll() is answering it right now
+        return r.reply or {"error": "no answer"}, True
 
 
 def serve(app, address: str | None = None) -> Server:
