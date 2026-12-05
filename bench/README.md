@@ -41,6 +41,11 @@ query itself is ~2 ms), the slow 4-core Linux box 126.5 ms. A cold first start c
 
 For scale: the full repainter (`FullRenderer`) writes ~11 KB for every frame, changed or not.
 
+CI gates it with `release/render_gate.py` on every OS: the bytes exactly against the newest
+`results/render-*.json` (a change to the view or the renderer that moves them comes with a new
+run and its row here), an unchanged frame 0 bytes, and the times only relative to a full repaint
+on the same runner: a changed frame ≤ 1.2× (0.80–0.88× measured), an unchanged one ≤ 0.25× (~0.03×).
+
 ## Collection (`collect_speed.py`, the bench gate's baselines)
 
 Targets (vision v5): one refresh ≤ 30 ms and our own CPU ≤ 2 % at 1/s, ~1000 processes.
