@@ -1,0 +1,246 @@
+"""The Linux collector: lean /proc, one read of /proc/<pid>/stat per process. Owner: comp-collect.
+
+Per refresh (spike v2: 7.6 ms for 624 processes, psutil 93 ms):
+- listdir(/proc) for the pids, then /proc/<pid>/stat: state, parent, CPU times, priority,
+  nice, threads, start time, memory, all in one line;
+- keep_open (the default): each stat file stays open across refreshes and is read again with
+  pread, so a refresh costs one syscall per process instead of three (open, read, close).
+  A held file refers to its process, not its pid: once the process is gone the read fails
+  (ESRCH) and the pid's next process is opened anew. The open-files limit is raised to the
+  hard limit when it is lower than what we need; past it, the rest are opened and closed;
+- the meters: /proc/stat (per core, procs_running), /proc/meminfo, /proc/loadavg, /proc/uptime.
+Off the refresh (collect/_extras.py): the user (the real uid in /proc/<pid>/status, getpwuid
+cached by uid) and the command line (/proc/<pid>/cmdline), cached by (pid, start time).
+"""
+from __future__ import annotations
+
+import os
+import pwd
+import sys
+import time
+
+from py_htop.collect._extras import Extras
+from py_htop.model import Proc, Snapshot, SystemInfo
+
+_SPARE_FDS = 64   # left for everything else in the process
+
+
+def available() -> bool:
+    return sys.platform.startswith("linux") and os.path.isdir("/proc/self")
+
+
+class LinuxCollector:
+    name = "linux"
+
+    def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0,
+                 keep_open: bool = True, proc: str = "/proc"):
+        if not available():
+            raise OSError("the Linux collector needs /proc")
+        self._proc = proc.encode()
+        self._page = os.sysconf("SC_PAGE_SIZE")
+        self._hz = os.sysconf("SC_CLK_TCK")
+        self._keep = keep_open
+        self._fds: dict[bytes, int] = {}
+        self._parsed: dict[bytes, tuple[bytes, tuple]] = {}   # pid -> (stat line, its values)
+        self._rounds = 0
+        self._fd_cap = self._raise_fd_limit() if keep_open else 0
+        self._meter_fds: dict[str, int] = {}
+        self._users: dict[int, str] = {}
+        self._boot = 0.0
+        for line in self._read_meter("stat").splitlines():
+            if line.startswith(b"btime "):
+                self._boot = float(line.split()[1])
+                break
+        self._prev_cpu: list[tuple[int, int]] | None = None
+        self.extras = Extras(self._lookup, budget_ms=budget_ms, thread=extras_thread)
+
+    @staticmethod
+    def _raise_fd_limit() -> int:
+        """How many stat files we may hold: the soft limit, raised toward the hard one."""
+        try:
+            import resource
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+            want = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
+            if soft != resource.RLIM_INFINITY and soft < want:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+                soft = want
+            return (65536 if soft == resource.RLIM_INFINITY else soft) - _SPARE_FDS
+        except (ImportError, ValueError, OSError):
+            return 1024 - _SPARE_FDS
+
+    # -- reading ----------------------------------------------------------------------------
+    def _read_meter(self, name: str) -> bytes:
+        fd = self._meter_fds.get(name)
+        if fd is None:
+            fd = self._meter_fds[name] = os.open(self._proc + b"/" + name.encode(), os.O_RDONLY)
+        return os.pread(fd, 1 << 16, 0)
+
+    def _stat(self, pid: bytes) -> bytes | None:
+        """/proc/<pid>/stat's line, or None if the process is gone."""
+        fds = self._fds
+        fd = fds.get(pid)
+        if fd is not None:
+            try:
+                data = os.pread(fd, 4096, 0)
+                if data:
+                    return data
+            except OSError:
+                pass
+            os.close(fd)                 # its process is gone; the pid may have a new one
+            del fds[pid]
+        try:
+            fd = os.open(self._proc + b"/" + pid + b"/stat", os.O_RDONLY)
+        except OSError:
+            return None
+        try:
+            data = os.read(fd, 4096)
+        except OSError:
+            os.close(fd)
+            return None
+        if self._keep and len(fds) < self._fd_cap:
+            fds[pid] = fd
+        else:
+            os.close(fd)
+        return data or None
+
+    def _user(self, uid: int) -> str:
+        u = self._users.get(uid)
+        if u is None:
+            try:
+                u = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                u = str(uid)
+            self._users[uid] = u
+        return u
+
+    # -- one refresh -----------------------------------------------------------------------
+    def collect(self) -> Snapshot:
+        t0 = time.perf_counter()
+        hz, page, boot = self._hz, self._page, self._boot
+        fds, stat, pread, parsed = self._fds, self._stat, os.pread, self._parsed
+        extras = self.extras
+        done, get = extras._done, extras.get       # the hot loop: a known key is one dict get
+        deadline = extras.deadline()
+        procs: list[Proc] = []
+        append = procs.append
+        keys = []
+        threads_total = 0
+        listed = [p for p in os.listdir(self._proc) if p.isdigit()]
+        # Measured on a 4-core Celeron J3455 (233 processes): pread 9.6 us a process (the
+        # kernel's own work), parse 4.4, Proc() 2.1; the rest was calls, now inlined here.
+        # A sleeping process's stat line is the same bytes as last time: its parsed values
+        # are reused (one bytes compare instead of a split and ten int()s).
+        for pid in listed:
+            fd = fds.get(pid)
+            data = None
+            if fd is not None:
+                try:
+                    data = pread(fd, 4096, 0)
+                except OSError:
+                    pass
+            if not data:
+                data = stat(pid)                # the slow path: new, or its process is gone
+                if data is None:
+                    continue
+            last = parsed.get(pid)
+            if last is not None and last[0] == data:
+                v = last[1]                     # unchanged since the last refresh (asleep)
+            else:
+                r = data.rfind(b")")
+                f = data[r + 2:].split()
+                start = int(f[19])
+                v = (int(pid), int(f[1]), data[data.find(b"(") + 1:r].decode("utf-8", "replace"),
+                     chr(f[0][0]), int(f[16]), int(f[15]), int(f[17]), int(f[21]) * page,
+                     int(f[20]), (int(f[11]) + int(f[12])) / hz, boot + start / hz,
+                     (int(pid), start))
+                parsed[pid] = (data, v)
+            key = v[11]
+            keys.append(key)
+            threads_total += v[6]
+            ex = done.get(key) or get(v[0], key, pid, deadline) or (None, None)
+            append(Proc(v[0], v[1], v[2], ex[0], v[3], v[4], v[5], v[6], v[7], v[8], v[9],
+                        v[10], ex[1]))
+        self._rounds += 1                 # forget the processes gone from /proc: at once when
+        if len(fds) > len(listed) or len(parsed) > len(listed) or not self._rounds % 30:
+            alive = set(listed)           # we hold more than is listed, and now and then
+            for pid in [k for k in self._fds if k not in alive]:
+                os.close(self._fds.pop(pid))
+            for pid in [k for k in parsed if k not in alive]:
+                del parsed[pid]
+        extras.seen(keys)
+        system = self._meters()
+        system.tasks, system.threads = len(procs), threads_total
+        return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
+                        self.name)
+
+    def _meters(self) -> SystemInfo:
+        cores: list[tuple[int, int]] = []
+        running = 0
+        for line in self._read_meter("stat").splitlines():
+            if line.startswith(b"cpu") and line[3:4] != b" ":
+                v = [int(x) for x in line.split()[1:]]
+                idle = v[3] + (v[4] if len(v) > 4 else 0)            # idle + iowait
+                total = sum(v[:8])                                    # guest is inside user
+                cores.append((total - idle, total))
+            elif line.startswith(b"procs_running "):
+                running = int(line.split()[1])
+        prev = self._prev_cpu if self._prev_cpu and len(self._prev_cpu) == len(cores) else None
+        self._prev_cpu = cores
+        pct = []
+        for i, (busy, total) in enumerate(cores):
+            b0, t0 = prev[i] if prev else (0, 0)    # the first call: since boot
+            dt = total - t0
+            pct.append(min(100.0, max(0.0, (busy - b0) * 100.0 / dt)) if dt > 0 else 0.0)
+        mem = {}
+        for line in self._read_meter("meminfo").splitlines():
+            k, _, v = line.partition(b":")
+            if k in (b"MemTotal", b"MemAvailable", b"MemFree", b"SwapTotal", b"SwapFree"):
+                mem[k] = int(v.split()[0]) * 1024
+        total = mem.get(b"MemTotal", 0)
+        avail = mem.get(b"MemAvailable", mem.get(b"MemFree", 0))
+        la = self._read_meter("loadavg").split()
+        up = self._read_meter("uptime").split()
+        return SystemInfo(cpu_pct=pct, mem_total=total, mem_used=total - avail,
+                          swap_total=mem.get(b"SwapTotal", 0),
+                          swap_used=mem.get(b"SwapTotal", 0) - mem.get(b"SwapFree", 0),
+                          load=(float(la[0]), float(la[1]), float(la[2])),
+                          uptime=float(up[0]), running=running)
+
+    # -- the extras, off the refresh -------------------------------------------------------
+    def _lookup(self, pid: int, key, hint) -> tuple[str, str]:
+        path = self._proc + b"/" + hint
+        try:   # the real uid, as psutil and macOS: /proc/<pid>'s owner is root for a
+            with open(path + b"/status", "rb") as f:   # non-dumpable process (measured: 3 of 608)
+                status = f.read()
+            i = status.index(b"\nUid:")
+            uid = int(status[i + 5:status.index(b"\n", i + 5)].split()[0])
+        except (OSError, ValueError):
+            return ("?", "")
+        user = self._user(uid)
+        try:
+            fd = os.open(path + b"/cmdline", os.O_RDONLY)
+            try:
+                chunks = []
+                while True:
+                    b = os.read(fd, 1 << 16)
+                    if not b:
+                        break
+                    chunks.append(b)
+                    if sum(map(len, chunks)) >= 1 << 18:   # a command line past 256 KiB: enough
+                        break
+            finally:
+                os.close(fd)
+        except OSError:
+            return (user, "")
+        cmd = b"".join(chunks).rstrip(b"\0").replace(b"\0", b" ")
+        return (user, cmd.decode("utf-8", "replace"))
+
+    def close(self) -> None:
+        self.extras.close()
+        for fd in list(self._fds.values()) + list(self._meter_fds.values()):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._fds.clear()
+        self._meter_fds.clear()

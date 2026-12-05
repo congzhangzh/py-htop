@@ -1,0 +1,297 @@
+"""The Windows collector: one NtQuerySystemInformation call reads every process. Owner: comp-collect.
+
+Per refresh (spike v2: 6.3 ms for 343 processes, against psutil's 8.8 s):
+- SystemProcessInformation (class 5): one buffer with a SYSTEM_PROCESS_INFORMATION record per
+  process (pid, parent, name, threads, CPU times, memory, base priority) and its threads'
+  SYSTEM_THREAD_INFORMATION records (their state gives R / S / T); PID 0, the System Idle
+  Process, is left out: its CPU time is the cores' idle time, which the meters show;
+- the meters: SystemProcessorPerformanceInformation (class 8, per core), GlobalMemoryStatusEx,
+  SystemPageFileInformation (class 18, the page files' real use), GetTickCount64; Windows has
+  no load average (load=None).
+Off the refresh (collect/_extras.py): the user (OpenProcess QUERY_LIMITED + OpenProcessToken +
+LookupAccountSidW, cached by SID) and the command line (NtQueryInformationProcess
+ProcessCommandLineInformation, Windows 8.1+), cached by (pid, CreateTime).
+
+64-bit Python only (x64 and arm64 share the layouts below); elsewhere `available()` is False
+and the registry falls back to psutil. Layouts: the Windows SDK's winternl.h and the
+documented sizes (SYSTEM_PROCESS_INFORMATION 0x100, SYSTEM_THREAD_INFORMATION 0x50 on 64-bit).
+"""
+from __future__ import annotations
+
+import ctypes
+import struct
+import sys
+import time
+
+from py_htop.collect._extras import Extras
+from py_htop.model import Proc, Snapshot, SystemInfo
+
+EPOCH_DIFF = 11644473600          # seconds from 1601-01-01 (FILETIME) to 1970-01-01
+STATUS_INFO_LENGTH_MISMATCH = -1073741820  # 0xC0000004
+STATUS_BUFFER_TOO_SMALL = -1073741789      # 0xC0000023
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TOKEN_QUERY = 0x0008
+
+# SYSTEM_PROCESS_INFORMATION, 64-bit: the fields we read, the rest skipped (x)
+#  0 NextEntryOffset I, 4 NumberOfThreads I, 8..32 skipped, 32 CreateTime q, 40 UserTime q,
+# 48 KernelTime q, 56 ImageName (Length H, MaximumLength H, pad, Buffer Q), 72 BasePriority i,
+# 80 UniqueProcessId Q, 88 InheritedFromUniqueProcessId Q, 96 HandleCount I, 100 SessionId I,
+# 120 VirtualSize Q, 144 WorkingSetSize Q, 184 PagefileUsage Q, 200 PrivatePageCount Q
+_PROC = struct.Struct("<II24xqqqHH4xQi4xQQII16xQ16xQ32xQ8xQ")
+_PROC_SIZE = 0x100
+# SYSTEM_THREAD_INFORMATION, 64-bit: ThreadState at 68, WaitReason at 72
+_THREAD = struct.Struct("<68xII4x")
+_THREAD_SIZE = 0x50
+_RUNNING, _WAITING, _SUSPENDED = 2, 5, 5   # KTHREAD_STATE Running, Waiting; KWAIT_REASON Suspended
+# SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: Idle, Kernel (idle included), User, Dpc, Interrupt, count
+_CPU = struct.Struct("<qqqqqI4x")
+# SYSTEM_PAGEFILE_INFORMATION: NextEntryOffset, TotalSize, TotalInUse, PeakUsage (pages), name
+_PAGEFILE = struct.Struct("<IIII")
+_MAX_BUF = 256 << 20   # no table is near this; past it a ULONG length would be next to wrap
+
+
+def nice_of_base(base: int) -> int:
+    """The process's base priority (its priority class) as a Unix nice, so the column reads
+    the same on every OS: idle 4 -> 19, below normal 6 -> 10, normal 8 -> 0,
+    above normal 10 -> -5, high 13 -> -10, realtime 24 -> -20."""
+    if base <= 4:
+        return 19
+    if base <= 6:
+        return 10
+    if base <= 8:
+        return 0
+    if base <= 10:
+        return -5
+    if base <= 13:
+        return -10
+    return -20
+
+
+def available() -> bool:
+    return sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32),
+                ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
+                ("ullTotalPageFile", ctypes.c_uint64), ("ullAvailPageFile", ctypes.c_uint64),
+                ("ullTotalVirtual", ctypes.c_uint64), ("ullAvailVirtual", ctypes.c_uint64),
+                ("ullAvailExtendedVirtual", ctypes.c_uint64)]
+
+
+class WindowsCollector:
+    name = "windows"
+
+    def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0):
+        if not available():
+            raise OSError("the Windows collector needs 64-bit Python on Windows")
+        from ctypes import wintypes as W
+        self._W = W
+        ntdll = ctypes.WinDLL("ntdll")
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        self._ntq = ntdll.NtQuerySystemInformation
+        self._ntq.argtypes = [ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
+                              ctypes.POINTER(ctypes.c_ulong)]
+        self._ntq.restype = ctypes.c_long
+        self._ntqip = ntdll.NtQueryInformationProcess
+        self._ntqip.argtypes = [W.HANDLE, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
+                                ctypes.POINTER(ctypes.c_ulong)]
+        self._ntqip.restype = ctypes.c_long
+        self._open = k32.OpenProcess
+        self._open.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+        self._open.restype = W.HANDLE
+        self._close = k32.CloseHandle
+        self._close.argtypes = [W.HANDLE]
+        self._tick = k32.GetTickCount64
+        self._tick.restype = ctypes.c_uint64
+        self._memstat = k32.GlobalMemoryStatusEx
+        self._memstat.argtypes = [ctypes.POINTER(_MEMORYSTATUSEX)]
+        self._opentok = adv.OpenProcessToken
+        self._opentok.argtypes = [W.HANDLE, W.DWORD, ctypes.POINTER(W.HANDLE)]
+        self._tokinfo = adv.GetTokenInformation
+        self._tokinfo.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD,
+                                  ctypes.POINTER(W.DWORD)]
+        self._sidlen = adv.GetLengthSid
+        self._sidlen.argtypes = [ctypes.c_void_p]
+        self._sidlen.restype = W.DWORD
+        self._lookupsid = adv.LookupAccountSidW
+        self._lookupsid.argtypes = [W.LPCWSTR, ctypes.c_void_p, W.LPWSTR, ctypes.POINTER(W.DWORD),
+                                    W.LPWSTR, ctypes.POINTER(W.DWORD), ctypes.POINTER(ctypes.c_int)]
+        si = ctypes.create_string_buffer(64)               # SYSTEM_INFO: dwPageSize at 4
+        k32.GetSystemInfo(si)
+        self._page = struct.unpack_from("<I", si.raw, 4)[0] or 4096
+        self._buf = ctypes.create_string_buffer(1 << 20)
+        self._cpubuf = ctypes.create_string_buffer(_CPU.size)   # grown to exactly n cores
+        self._pfbuf = ctypes.create_string_buffer(1 << 10)
+        self._mem = _MEMORYSTATUSEX(dwLength=ctypes.sizeof(_MEMORYSTATUSEX))
+        self._sids: dict[bytes, str] = {}
+        self._prev_cpu: list[tuple[int, int]] | None = None
+        self.extras = Extras(self._lookup, budget_ms=budget_ms, thread=extras_thread)
+
+    # -- the kernel's tables ---------------------------------------------------------------
+    def _query(self, cls: int, buf_attr: str, exact: bool = False) -> tuple[memoryview, int, int]:
+        """One NtQuerySystemInformation call into self.<buf_attr>, grown when the kernel asks.
+
+        exact: the class wants exactly the size it names (SystemProcessorPerformanceInformation
+        answers STATUS_INFO_LENGTH_MISMATCH to a bigger buffer too; measured: doubling past it
+        wrapped the ULONG length after allocating gigabytes, 1.6 s for the first call)."""
+        need = ctypes.c_ulong()
+        for _ in range(8):
+            buf = getattr(self, buf_attr)
+            st = self._ntq(cls, buf, len(buf), ctypes.byref(need))
+            if st in (STATUS_INFO_LENGTH_MISMATCH, STATUS_BUFFER_TOO_SMALL):
+                want = need.value if exact else need.value + (1 << 16)
+                if not need.value or (exact and want == len(buf)) or want > _MAX_BUF:
+                    break
+                setattr(self, buf_attr, ctypes.create_string_buffer(want))
+                continue
+            if st < 0:
+                break
+            return memoryview(buf).cast("B"), ctypes.addressof(buf), need.value
+        raise OSError(f"NtQuerySystemInformation({cls}): 0x{st & 0xffffffff:08x}, "
+                      f"{need.value} bytes asked")
+
+    # -- one refresh -----------------------------------------------------------------------
+    def collect(self) -> Snapshot:
+        t0 = time.perf_counter()
+        mv, base, _ = self._query(5, "_buf")      # SystemProcessInformation
+        unpack, tunpack = _PROC.unpack_from, _THREAD.iter_unpack
+        extras = self.extras
+        deadline = extras.deadline()
+        procs: list[Proc] = []
+        keys = []
+        threads_total = running = 0
+        off = 0
+        while True:
+            (nxt, nthr, create, utime, ktime, nlen, _nmax, nbuf, basepri, pid, ppid,
+             _handles, _session, _vsize, ws, pagefile, _private) = unpack(mv, off)
+            if pid == 0:   # the System Idle Process: not a process; its CPU time is every
+                if not nxt:  # core's idle time (4102 % in a frame), which the meters show already
+                    break
+                off += nxt
+                continue
+            if nbuf:
+                o = nbuf - base
+                name = mv[o:o + nlen].tobytes().decode("utf-16-le", "replace")
+            else:
+                name = ""
+            run = susp = 0
+            if nthr:
+                t_off = off + _PROC_SIZE
+                for tstate, wait in tunpack(mv[t_off:t_off + nthr * _THREAD_SIZE]):
+                    if tstate == _RUNNING:
+                        run += 1
+                    elif tstate == _WAITING and wait == _SUSPENDED:
+                        susp += 1
+            state = "R" if run else ("T" if susp == nthr and nthr else "S")
+            threads_total += nthr
+            running += run
+            key = (pid, create)
+            keys.append(key)
+            p = Proc(pid=pid, ppid=ppid, name=name, state=state, nice=nice_of_base(basepri),
+                     priority=basepri, threads=nthr, rss=ws, vms=pagefile,
+                     cpu_time=(utime + ktime) / 1e7,
+                     start_time=create / 1e7 - EPOCH_DIFF if create else 0.0)
+            ex = extras.get(pid, key, None, deadline)
+            if ex is not None:
+                p.user, p.cmdline = ex
+            procs.append(p)
+            if not nxt:
+                break
+            off += nxt
+        extras.seen(keys)
+        system = self._meters()
+        system.tasks, system.threads, system.running = len(procs), threads_total, running
+        return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
+                        self.name)
+
+    def _meters(self) -> SystemInfo:
+        mv, _, n = self._query(8, "_cpubuf", exact=True)       # SystemProcessorPerformanceInformation
+        cores = [(k - i + u, k + u) for i, k, u, *_ in
+                 (_CPU.unpack_from(mv, o) for o in range(0, n - _CPU.size + 1, _CPU.size))]
+        prev = self._prev_cpu if self._prev_cpu and len(self._prev_cpu) == len(cores) else None
+        self._prev_cpu = cores
+        pct = []
+        for i, (busy, total) in enumerate(cores):
+            b0, t0 = prev[i] if prev else (0, 0)    # the first call: since boot
+            dt = total - t0
+            pct.append(min(100.0, max(0.0, (busy - b0) * 100.0 / dt)) if dt > 0 else 0.0)
+        self._memstat(ctypes.byref(self._mem))
+        m = self._mem
+        swap_total = swap_used = 0
+        try:
+            pmv, _, pn = self._query(18, "_pfbuf")  # SystemPageFileInformation
+            off = 0
+            while pn:
+                nxt, total, inuse, _peak = _PAGEFILE.unpack_from(pmv, off)
+                swap_total += total * self._page
+                swap_used += inuse * self._page
+                if not nxt:
+                    break
+                off += nxt
+        except OSError:
+            pass
+        return SystemInfo(cpu_pct=pct, mem_total=m.ullTotalPhys,
+                          mem_used=m.ullTotalPhys - m.ullAvailPhys, swap_total=swap_total,
+                          swap_used=swap_used, load=None, uptime=self._tick() / 1000.0)
+
+    # -- the extras, off the refresh -------------------------------------------------------
+    def _lookup(self, pid: int, key, hint) -> tuple[str, str]:
+        if pid == 4:                               # the System process
+            return ("SYSTEM", "")
+        h = self._open(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not h:
+            return ("?", "")
+        try:
+            return (self._user(h), self._cmdline(h))
+        finally:
+            self._close(h)
+
+    def _user(self, h) -> str:
+        W = self._W
+        tok = W.HANDLE()
+        if not self._opentok(h, TOKEN_QUERY, ctypes.byref(tok)):
+            return "?"
+        try:
+            buf = ctypes.create_string_buffer(256)
+            n = W.DWORD()
+            if not self._tokinfo(tok, 1, buf, len(buf), ctypes.byref(n)):   # TokenUser
+                if n.value <= len(buf):
+                    return "?"
+                buf = ctypes.create_string_buffer(n.value)
+                if not self._tokinfo(tok, 1, buf, len(buf), ctypes.byref(n)):
+                    return "?"
+            sid = ctypes.c_void_p.from_buffer(buf).value   # TOKEN_USER.User.Sid
+            raw = ctypes.string_at(sid, self._sidlen(sid))
+            name = self._sids.get(raw)
+            if name is None:
+                nm, dom = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+                nn, dn, use = W.DWORD(256), W.DWORD(256), ctypes.c_int()
+                if self._lookupsid(None, sid, nm, ctypes.byref(nn), dom, ctypes.byref(dn),
+                                   ctypes.byref(use)):
+                    name = nm.value
+                else:
+                    name = "?"
+                self._sids[raw] = name
+            return name
+        finally:
+            self._close(tok)
+
+    def _cmdline(self, h) -> str:
+        n = ctypes.c_ulong()
+        buf = ctypes.create_string_buffer(4096)
+        st = self._ntqip(h, 60, buf, len(buf), ctypes.byref(n))   # ProcessCommandLineInformation
+        if st in (STATUS_INFO_LENGTH_MISMATCH, STATUS_BUFFER_TOO_SMALL) and n.value > len(buf):
+            buf = ctypes.create_string_buffer(n.value)
+            st = self._ntqip(h, 60, buf, len(buf), ctypes.byref(n))
+        if st < 0:
+            return ""
+        length, _mx, ptr = struct.unpack_from("<HH4xQ", buf.raw, 0)   # a UNICODE_STRING
+        if not ptr or not length:
+            return ""
+        # some command lines carry NULs (audiodg.exe's did): shown as spaces
+        return ctypes.wstring_at(ptr, length // 2).replace("\0", " ").strip()
+
+    def close(self) -> None:
+        self.extras.close()

@@ -36,7 +36,9 @@ def _registry() -> dict[str, str]:
     return {
         "fake": "py_htop.collect.fake:FakeCollector",
         "psutil": "py_htop.collect.psutil_collector:PsutilCollector",
-        # comp-collect adds: "linux", "windows", "macos"
+        "linux": "py_htop.collect.linux:LinuxCollector",
+        "windows": "py_htop.collect.windows:WindowsCollector",
+        "macos": "py_htop.collect.macos:MacCollector",
     }
 
 
@@ -44,16 +46,31 @@ def names() -> list[str]:
     return list(_registry())
 
 
+def own_name() -> str | None:
+    """The name of this OS's own collector, if it has one."""
+    return {"linux": "linux", "win32": "windows", "darwin": "macos"}.get(sys.platform)
+
+
 def default_collector(name: str | None = None) -> Collector:
-    """The collector by name, else the best one this OS has."""
+    """The collector by name, else the best one this OS has (psutil if its own can't start:
+    a 32-bit Python on Windows, a kernel table laid out otherwise)."""
     reg = _registry()
     if name is None:
-        own = {"linux": "linux", "win32": "windows", "darwin": "macos"}.get(sys.platform)
-        name = own if own in reg else "psutil"
+        own = own_name()
+        if own in reg:
+            try:
+                return _load(reg[own])
+            except OSError:
+                pass
+        name = "psutil"
     if name not in reg:
         raise SystemExit(f"py-htop: no collector {name!r} (known: {', '.join(reg)})")
-    mod, cls = reg[name].split(":")
+    return _load(reg[name])
+
+
+def _load(spec: str) -> Collector:
     import importlib
+    mod, cls = spec.split(":")
     return getattr(importlib.import_module(mod), cls)()
 
 
