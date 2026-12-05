@@ -14,7 +14,8 @@ from py_htop.i18n import t
 from py_htop.term.screen import Style
 from py_htop.term.text import fit, width
 from py_htop.ui import listing
-from py_htop.ui.columns import BY_KEY, COLUMNS, DENIED_COLS
+from py_htop.ui.columns import BY_KEY, COLUMNS, DENIED_COLS, pid_width
+from py_htop.ui.columns import width as col_width
 
 if TYPE_CHECKING:
     from py_htop.app import App
@@ -178,7 +179,7 @@ def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
     s.put(0, y, " " * s.cols, HEAD)
     x, spans = 0, []
     for c in COLUMNS:
-        w = c.width or max(s.cols - x, 0)
+        w = col_width(c, app.pid_cells) or max(s.cols - x, 0)
         style = HEAD_SORT if c.key == st.sort else HEAD
         s.put(x, y, fit(t(c.title), w, c.align), style)
         spans.append((x, min(x + w + 1, s.cols), c.key))
@@ -210,7 +211,7 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
                 style = STATE.get(text, base)
             elif c.key == "user" and p.user is None:
                 style = DIM
-        x = s.put(x, y, fit(text, c.width, c.align), style)
+        x = s.put(x, y, fit(text, col_width(c, app.pid_cells), c.align), style)
         x = s.put(x, y, " ", base)
     w = max(s.cols - x, 0)
     if p.cmdline is None:
@@ -342,6 +343,7 @@ def draw(app: "App") -> None:
         _help(app)
         return
     y = _header(app)
+    app.pid_cells = pid_width(snap.procs if snap else [])
     app.layout["head_y"] = y
     app.layout["cols"] = _columns(app, y)
     y += 1

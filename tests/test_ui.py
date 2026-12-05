@@ -491,3 +491,28 @@ def test_screen_to_a_gbk_pipe_never_fails():
                        capture_output=True, env=env, timeout=60)
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
     assert "🐍".encode("utf-8") in r.stdout                  # UTF-8, whatever the code page
+
+
+def test_pid_column_never_cuts_a_pid():
+    from py_htop.ui import columns
+    procs = [Proc(4194303, 1, "big", user="u", cmdline="big"),       # Linux's largest
+             Proc(123456789, 1, "win", user="u", cmdline="win"),     # Windows pids can be wider
+             Proc(1, 0, "init", user="r", cmdline="init")]
+    app, inp = make(collector=OneShot(procs))
+    press(app, inp, "N")
+    y = app.layout["list_y"]
+    rows = app.screen.text()
+    assert rows[y].split()[0] == "1"
+    assert rows[y + 1].split()[0] == "4194303" and rows[y + 2].split()[0] == "123456789"
+    head = rows[app.layout["head_y"]]
+    assert head.index("USER") == rows[y + 2].index("u ") == rows[y].index("r ")   # aligned
+    assert columns.pid_width([]) >= columns.os_pid_digits() >= 5
+
+
+def test_pid_width_follows_pid_max(monkeypatch):
+    from py_htop.ui import columns
+    monkeypatch.setattr(columns, "_os_pid_digits", None)
+    import sys
+    if sys.platform.startswith("linux"):
+        with open("/proc/sys/kernel/pid_max", encoding="utf-8") as f:
+            assert columns.os_pid_digits() == len(str(int(f.read()) - 1))

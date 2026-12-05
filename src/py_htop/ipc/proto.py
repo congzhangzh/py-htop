@@ -3,7 +3,8 @@
 Requests and answers:
   {"cmd": "hello"}                         -> {"pid", "version", "frames", "cols", "rows"}
   {"cmd": "screen"}                        -> {"rows": [...]}          (the screen as text)
-  {"cmd": "state"}                         -> App.state_dict()
+  {"cmd": "state"}                         -> App.state_dict() + "menu_targets" (whom an open
+                                              menu acts on; [] when none is open)
   {"cmd": "timings"}                       -> Timings.as_dict()
   {"cmd": "keys", "keys": [{"key": "down"}, {"key": "d", "ctrl": true}, "C-d", ...]}
                                            -> {"ok": true, "n": <keys handled>}
@@ -98,7 +99,12 @@ class Answerer:
         if cmd == "screen":
             return {"rows": [r.rstrip() for r in app.screen.text()]}
         if cmd == "state":
-            return app.state_dict()
+            d = app.state_dict()
+            if "menu_targets" not in d and hasattr(app, "menu_targets"):
+                # whom an open menu acts on (fixed when it opened; the selected row may move)
+                d["menu_targets"] = sorted(app.menu_targets) if d.get("mode") not in (
+                    None, "list") else []
+            return d
         if cmd == "timings":
             return app.timings.as_dict()
         if cmd == "keys":

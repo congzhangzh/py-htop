@@ -83,5 +83,35 @@ COLUMNS: list[Column] = [
            lambda p, _: (p.cmdline or p.name).lower(), numeric=False),
 ]
 BY_KEY = {c.key: c for c in COLUMNS}
+
+_os_pid_digits: int | None = None
+
+
+def os_pid_digits() -> int:
+    """Digits of the largest pid this OS hands out, as htop sizes its PID column: Linux
+    /proc/sys/kernel/pid_max (4194304 at most: 7), macOS 99999 (5); elsewhere 5, and the
+    snapshot's own largest pid widens it (pid_width), so a pid is never cut."""
+    global _os_pid_digits
+    if _os_pid_digits is None:
+        import sys
+        digits = 5
+        if sys.platform.startswith("linux"):
+            try:
+                with open("/proc/sys/kernel/pid_max", encoding="utf-8") as f:
+                    digits = len(str(max(int(f.read().strip()) - 1, 1)))
+            except (OSError, ValueError):
+                digits = 7
+        _os_pid_digits = digits
+    return _os_pid_digits
+
+
+def pid_width(procs: list[Proc]) -> int:
+    """The PID column's cells: the OS's widest pid, or a wider one it has handed out."""
+    widest = max((p.pid for p in procs), default=0)
+    return max(5, os_pid_digits(), len(str(widest)))
+
+
+def width(c: Column, pid_cells: int) -> int:
+    return pid_cells if c.key == "pid" else c.width
 # numbers the OS refused us (Proc.denied) read as this, not as a misleading zero
 DENIED_COLS = {"virt", "res", "cpu", "mem", "time"}
