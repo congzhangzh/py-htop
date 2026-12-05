@@ -124,6 +124,12 @@ def test_selection_follows_the_process_when_the_list_resorts():
     assert app.state_dict()["selected_pid"] == 3 and app.state.selected == 47
 
 
+def test_unbound_ctrl_keys_do_nothing():
+    app, inp = make()
+    press(app, inp, "N", Key("space", ctrl=True), Key("q", ctrl=True), Key("n", ctrl=True))
+    assert not app.state.tagged and not app.state.quit and app.state.selected == 1
+
+
 def test_sort_keys():
     app, inp = make()
     press(app, inp, "M")

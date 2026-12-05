@@ -17,12 +17,15 @@ if TYPE_CHECKING:
     from py_htop.app import App
 
 MENUS = ("sort", "signal", "user", "affinity")
+_CTRL_KEYS = {"n", "p"}        # the Ctrl keys we bind (Emacs down/up, as htop); others are ignored
 
 
 def handle(app: "App", ev: Key | Mouse) -> None:
     if isinstance(ev, Mouse):
         _mouse(app, ev)
         return
+    if ev.ctrl and ev.key not in _CTRL_KEYS:
+        return                 # Ctrl+<key> we don't bind is not <key> (ConPTY sends a Ctrl+Space)
     st = app.state
     if st.mode == "help":
         st.mode = "list"
