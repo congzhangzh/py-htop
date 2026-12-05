@@ -32,6 +32,7 @@ CATALOG = {
     "help.filter": "只显示匹配的进程", "help.tree": "树状视图",
     "help.fold": "树状：折叠、展开所选分支；全部折叠或展开",
     "help.sort": "选择排序列", "help.sort_keys": "按 CPU%、MEM%、TIME+、PID 排序",
+    "help.follow": "让选择跟随所选进程，即使列表变化（直到你移动选择）",
     "help.invert": "反转排序顺序", "help.user": "只显示一个用户的进程",
     "help.nice": "提高优先级（nice −）/ 降低优先级（nice +）",
     "help.kill": "向已标记或所选的进程发送信号",

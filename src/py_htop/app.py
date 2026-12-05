@@ -40,7 +40,7 @@ class State:
     mode: str = "list"           # list search filter sort signal user affinity help
     menu: int = 0                # the highlighted entry of the open menu
     folded: set[int] = field(default_factory=set)  # tree: pids whose children are hidden
-    follow: int | None = None    # the selected pid, kept selected when the list moves
+    follow: int | None = None    # F: this pid stays selected as the list moves, until a move
 
 
 class App:
@@ -56,8 +56,10 @@ class App:
         self.visible: list = []      # the processes in the order drawn (view.py fills it)
         self.layout: dict = {}       # where view.py drew things, for the mouse (view.py fills it)
         self.menu_items: list = []   # the open menu's entries (keys.py fills it)
+        self.menu_targets: list[int] = []  # the pids a menu acts on, fixed when it opened
         self.affinity: list[bool] = []
         self._next_collect = 0.0
+        self._dirty = False          # handle() was called (keys from the input or the IPC)
         self._cpu_mark = (time.monotonic(), time.process_time())
 
     # -- one step: collect when due, handle events, draw, present --------------------------
@@ -72,11 +74,12 @@ class App:
             timeout = min(timeout, max(self._next_collect - time.monotonic(), 0.0))
         for ev in self.input.read(timeout):
             self.handle(ev)
-            changed = True
+        changed = changed or self._dirty
         if not changed and time.monotonic() >= self._next_collect:
             self._collect()
             changed = True
         if changed:
+            self._dirty = False
             self.draw()
         return changed
 
@@ -108,6 +111,7 @@ class App:
 
     def handle(self, ev: Key | Mouse | Resize) -> None:
         from py_htop.ui import keys
+        self._dirty = True
         if isinstance(ev, Resize):
             self.screen = Screen(ev.cols, ev.rows)
         else:
@@ -134,14 +138,25 @@ class App:
                              if 0 <= self.state.selected < len(self.visible) else None)
         return d
 
-    def run(self) -> None:
+    def run(self, server=None) -> None:
         """The real loop: wake on input or the next collection, never spin. The renderer's
-        start()/stop() bracket it, so the terminal is restored on every exit path."""
+        start()/stop() bracket it, so the terminal is restored on every exit path.
+
+        server: the debug IPC channel (ipc.serve(self)), polled every turn; while it serves,
+        a turn waits at most 0.1 s so a client's request is answered within that."""
         if self.renderer:
             self.renderer.start()
         try:
             while not self.state.quit:
-                self.step(timeout=max(self._next_collect - time.monotonic(), 0.0))
+                wait = max(self._next_collect - time.monotonic(), 0.0)
+                if server is not None:
+                    server.poll()
+                    if self.state.quit:            # q came through the channel
+                        break
+                    wait = min(wait, 0.1)
+                self.step(timeout=wait)
+            if server is not None:
+                server.poll()                      # the answer to the last request
         finally:
             if self.renderer:
                 self.renderer.stop()

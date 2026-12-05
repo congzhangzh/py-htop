@@ -32,6 +32,7 @@ CATALOG = {
     "help.filter": "一致するプロセスだけを表示", "help.tree": "ツリー表示",
     "help.fold": "ツリー：選んだ枝を畳む・開く；すべて畳む・開く",
     "help.sort": "並べ替える列を選ぶ", "help.sort_keys": "CPU%、MEM%、TIME+、PID で並べ替え",
+    "help.follow": "リストが動いても選んだプロセスを追う（選択を動かすまで）",
     "help.invert": "並び順を逆にする", "help.user": "一人のユーザーのプロセスだけを表示",
     "help.nice": "優先度を上げる（nice −）／下げる（nice +）",
     "help.kill": "タグ付きまたは選択中のプロセスにシグナルを送る",

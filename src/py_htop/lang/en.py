@@ -43,6 +43,7 @@ CATALOG = {
     "help.filter": "show only processes that match", "help.tree": "tree view",
     "help.fold": "tree: fold, unfold the selected branch; fold or unfold all",
     "help.sort": "choose the sort column", "help.sort_keys": "sort by CPU%, MEM%, TIME+, PID",
+    "help.follow": "follow the selected process as the list moves (until you move)",
     "help.invert": "invert the sort order", "help.user": "show only one user's processes",
     "help.nice": "priority up (nice −) / down (nice +)",
     "help.kill": "send a signal to the tagged or selected processes",

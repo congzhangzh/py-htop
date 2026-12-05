@@ -54,7 +54,7 @@ def _targets(app: "App") -> list[int]:
 def _move(app: "App", to: int) -> None:
     st = app.state
     st.selected = max(0, min(to, len(app.visible) - 1))
-    st.follow = None                      # draw() picks the pid at the new row
+    st.follow = None                      # moving ends F's follow, as htop
 
 
 def _page(app: "App") -> int:
@@ -85,6 +85,7 @@ def _open_menu(app: "App", mode: str) -> None:
     elif mode == "signal":
         if not _targets(app):
             return
+        app.menu_targets = _targets(app)  # fixed now: the list may move before Enter
         app.menu_items = list(app.ops.signals())
         st.menu = 0
     elif mode == "user":
@@ -102,6 +103,7 @@ def _open_menu(app: "App", mode: str) -> None:
         n = len(app.snap.system.cpu_pct) if app.snap and app.snap.system.cpu_pct else 0
         n = max(n, max(got, default=-1) + 1, 1)
         app.affinity = [i in got for i in range(n)]
+        app.menu_targets = _targets(app)
         app.menu_items = list(range(n))
         st.menu = 0
     st.mode = mode
@@ -181,6 +183,9 @@ def _list(app: "App", ev: Key) -> None:
         st.mode = "filter"
     elif k in ("f5", "t"):
         st.tree = not st.tree
+    elif k == "F":
+        sel = _sel(app)
+        st.follow = None if st.follow is not None or sel is None else sel.pid
     elif k in ("-", "+", "=", "*"):
         _fold(app, "+" if k == "=" else k)
     elif k in ("f6", "<", ">", "."):
@@ -218,7 +223,7 @@ def _line(app: "App", ev: Key) -> None:
             st.search += ch
             _search_from(app, st.selected)
         else:
-            st.filter += ch
+                st.filter += ch
     elif k == "backspace":
         if search:
             st.search = st.search[:-1]
@@ -275,7 +280,7 @@ def _choose(app: "App") -> None:
         st.user = item
     elif mode == "signal":
         results = []
-        for pid in _targets(app):
+        for pid in app.menu_targets:
             if item.key == "win.end_tree":
                 results.extend(app.ops.end_tree(pid))
             else:
@@ -286,7 +291,7 @@ def _choose(app: "App") -> None:
         if not cpus:
             st.message, st.mode = t("msg.affinity_none"), "affinity"
             return
-        app.report([app.ops.set_affinity(pid, cpus) for pid in _targets(app)])
+        app.report([app.ops.set_affinity(pid, cpus) for pid in app.menu_targets])
 
 
 # -- mouse -----------------------------------------------------------------------------------

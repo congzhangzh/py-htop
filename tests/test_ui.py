@@ -1,6 +1,7 @@
 """The app and its UI, headless: the screen as text, the keys and the mouse, the menus, every
 refusal in the footer, the tree, the loop that never spins."""
 import io
+import re
 
 import pytest
 
@@ -116,12 +117,35 @@ def test_move_tag_and_untag():
     assert app.state_dict()["selected_pid"] == 1 and not app.state.tagged
 
 
-def test_selection_follows_the_process_when_the_list_resorts():
+def test_the_bar_stays_on_its_row_and_follows_only_on_f():
     app, inp = make()
     press(app, inp, "N", "down", "down")
     assert app.state_dict()["selected_pid"] == 3
-    press(app, inp, "I")                                   # reversed: pid 3 moves near the end
-    assert app.state_dict()["selected_pid"] == 3 and app.state.selected == 47
+    press(app, inp, "I")                                   # htop: a re-sort keeps the row
+    assert app.state_dict()["selected_pid"] == 48 and app.state.selected == 2
+    press(app, inp, "P", "home", "down")                   # by CPU: the bar stays on row 1
+    row = app.state.selected
+    for _ in range(3):
+        app.step()                                         # new snapshots, the list moves
+        assert app.state.selected == row
+    pid = app.state_dict()["selected_pid"]
+    press(app, inp, "F")                                   # F: follow that process
+    for _ in range(5):
+        app.step()
+        assert app.state_dict()["selected_pid"] == pid
+    press(app, inp, "down")                                # moving ends the follow
+    assert app.state.follow is None
+
+
+def test_menu_acts_on_the_targets_it_opened_with():
+    ops = FakeOps()
+    app, inp = make(ops=ops)
+    press(app, inp, "P", "home", "k")                       # opened on the top row's process
+    pid = app.menu_targets[0]
+    for _ in range(4):
+        app.step()                                         # the list re-sorts meanwhile
+    press(app, inp, "enter")
+    assert ops.log[-1][:2] == ("send", pid)
 
 
 def test_unbound_ctrl_keys_do_nothing():
@@ -393,3 +417,50 @@ def test_interactive_needs_a_terminal(capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert main(["--fake"]) == 2
     assert "py-htop:" in capsys.readouterr().err
+
+
+def test_keys_from_outside_the_input_draw_a_frame():
+    inp = ScriptedInput(size=(80, 24))
+    app = App(FakeCollector(n=10), FakeOps(), inp, None, PLAIN, interval=60.0)
+    app.step()
+    frames = app.timings.frames
+    app.handle(Key("down"))                                # as the IPC does
+    assert app.step() is True and app.timings.frames == frames + 1
+
+
+def test_run_polls_the_ipc_server_and_stops_on_its_q():
+    class Server:
+        def __init__(self, app):
+            self.app, self.polls = app, 0
+
+        def poll(self):
+            self.polls += 1
+            if self.polls == 5:
+                self.app.handle(Key("q"))
+            return 0
+
+    class Slow(ScriptedInput):
+        def read(self, timeout):
+            assert timeout <= 0.1                          # requests are answered within 0.1 s
+            return []
+
+    app = App(FakeCollector(n=10), FakeOps(), Slow(size=(80, 24)), None, PLAIN, interval=5.0)
+    srv = Server(app)
+    app.run(srv)
+    assert app.state.quit and srv.polls == 6               # and once more for the last answer
+
+
+@pytest.mark.parametrize("cores", [1, 4, 8, 28, 64, 128, 256])
+@pytest.mark.parametrize("size", [(100, 14), (80, 24), (60, 10), (120, 40), (200, 50)])
+def test_meters_fit_any_core_count_and_size(cores, size):
+    sysi = SystemInfo(cpu_pct=[(i * 7) % 100 + 0.5 for i in range(cores)], mem_total=16 << 30,
+                      mem_used=4 << 30, load=(1.0, 2.0, 3.0), uptime=99)
+    app, _ = make(size=size, collector=OneShot([Proc(1, 0, "init", user="r")], sysi))
+    rows = app.screen.text()
+    assert all(width(r) == size[0] for r in rows)
+    assert app.layout["head_y"] <= size[1] // 2 + 2                # the list keeps its room
+    assert app.layout["list_rows"] >= 3 and rows[-1].startswith("F1")
+    meters = "\n".join(rows[:app.layout["head_y"]])
+    assert "Mem[" in meters and "Uptime" in meters
+    for line in rows[:app.layout["head_y"]]:                      # no number cut in a bar
+        assert not re.search(r"\[\|*\d{1,3}\]", line), line

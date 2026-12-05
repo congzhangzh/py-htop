@@ -54,7 +54,7 @@ FKEYS = {
 HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"), ("Space", "help.tag"), ("U", "help.untag"),
         ("F3 /", "help.search"), ("F4 \\", "help.filter"), ("F5 t", "help.tree"),
         ("- + *", "help.fold"), ("F6 < >", "help.sort"), ("P M T N", "help.sort_keys"),
-        ("I", "help.invert"), ("u", "help.user"), ("F7 ]  F8 [", "help.nice"),
+        ("I", "help.invert"), ("F", "help.follow"), ("u", "help.user"), ("F7 ]  F8 [", "help.nice"),
         ("F9 k", "help.kill"), ("a", "help.affinity"), ("F12 D", "help.overlay"),
         ("F1 h ?", "help.help"), ("F10 q", "help.quit"), ("@help.mouse_keys", "help.mouse")]
 
@@ -88,7 +88,8 @@ def _bar(app: "App", x: int, y: int, label: str, lw: int, frac: float, w: int, t
     x = s.put(x, y, "[", BRACKET)
     inner = max(w - lw - 2, 1)
     n = round(max(0.0, min(frac, 1.0)) * inner)
-    text = fit(text, min(width(text), inner))
+    if width(text) >= inner:
+        text = ""                                     # a cut number misleads: none at all
     tx = inner - width(text)
     for i in range(inner):
         if i >= tx:
@@ -105,22 +106,8 @@ def _header(app: "App") -> int:
         return 0
     sysi = snap.system
     half = s.cols // 2
-    cores = sysi.cpu_pct
-    n = len(cores)
-    # cores per row in each half: one, unless they would take more than a third of the screen
-    max_rows = max(1, (s.rows - 6) // 3)
-    per = max(1, math.ceil(n / (2 * max_rows)))
-    rows_l = math.ceil(math.ceil(n / 2) / per) if n else 0
-    lc = max(3, len(str(n - 1)) if n else 1)                     # the cores' labels
+    y = _cpus(app, sysi.cpu_pct, max(1, (s.rows - 6) // 3))
     lw = max(3, width(t("hdr.mem")), width(t("hdr.swp")))        # Mem and Swp (メモリ: 6 cells)
-    left_n = math.ceil(n / 2)
-    for i, c in enumerate(cores):
-        side, j = (0, i) if i < left_n else (1, i - left_n)
-        row, k = divmod(j, per)
-        bw = (half - 1) // per
-        _bar(app, side * half + k * bw, row, str(i), lc if per == 1 else len(str(n - 1)),
-             c / 100.0, bw - 1, f"{c:.1f}%")
-    y = rows_l
     mem_text = f"{human(sysi.mem_used)}/{human(sysi.mem_total)}"
     _bar(app, 0, y, t("hdr.mem"), lw, sysi.mem_used / max(sysi.mem_total, 1), half - 1, mem_text)
     swp_text = f"{human(sysi.swap_used)}/{human(sysi.swap_total)}"
@@ -133,6 +120,45 @@ def _header(app: "App") -> int:
     for i, line in enumerate(right):
         _label_line(app, half + 1, y + i, line, s.cols - half - 1)
     return y + max(2, len(right)) + 1
+
+
+BLOCKS = " ▁▂▃▄▅▆▇█"
+
+
+def _cpus(app: "App", cores: list[float], max_rows: int) -> int:
+    """The CPU meters in at most max_rows rows; returns the rows used. Two columns of bars,
+    several bars a row when there are many cores, as long as each bar keeps its label and
+    three cells of bar; beyond that one cell per core (▁ to █), rows labelled by core range."""
+    s, n = app.screen, len(cores)
+    if n == 0:
+        return 0
+    half, lab = s.cols // 2, len(str(n - 1))
+    left_n = math.ceil(n / 2)
+    for per in range(1, left_n + 1):
+        rows = math.ceil(left_n / per)
+        if rows > max_rows:
+            continue
+        bw = (half - 1) // per
+        lc = max(3, lab) if per == 1 else lab
+        if bw - 1 < lc + 2 + 3:
+            break                                     # too narrow: the compact form
+        for i, c in enumerate(cores):
+            side, j = (0, i) if i < left_n else (1, i - left_n)
+            row, k = divmod(j, per)
+            _bar(app, side * half + k * bw, row, str(i), lc, c / 100.0, bw - 1, f"{c:.1f}%")
+        return rows
+    lw = len(f"{n - 1}-{n - 1}")
+    per_row = max(s.cols - lw - 2, 1)
+    rows = min(math.ceil(n / per_row), max_rows)
+    for r in range(rows):
+        a, b = r * per_row, min((r + 1) * per_row, n) - 1
+        x = s.put(0, r, fit(f"{a}-{b}", lw, ">"), LABEL)
+        x = s.put(x, r, "[", BRACKET)
+        for c in cores[a:b + 1]:
+            level = max(0.0, min(c, 100.0)) / 100.0
+            x = s.put(x, r, BLOCKS[round(level * (len(BLOCKS) - 1))], BAR)
+        s.put(x, r, "]", BRACKET)
+    return rows
 
 
 def _label_line(app: "App", x: int, y: int, line: str, w: int) -> None:
@@ -325,13 +351,16 @@ def draw(app: "App") -> None:
     app.visible = vis
     rows = max(s.rows - y - 1, 1)
     app.layout["list_y"], app.layout["list_rows"] = y, rows
-    if st.follow is not None:            # keep the same process selected as the list moves
+    # htop: the bar stays on its row while the list moves under it (a re-sort too); F follows
+    # one process until you move (menus fix their targets when they open: keys.py)
+    if st.follow is not None:
         for i, p in enumerate(vis):
             if p.pid == st.follow:
                 st.selected = i
                 break
+        else:
+            st.follow = None             # it ended: stop following
     st.selected = max(0, min(st.selected, len(vis) - 1))
-    st.follow = vis[st.selected].pid if vis else None
     if st.selected < st.top:
         st.top = st.selected
     elif st.selected >= st.top + rows:

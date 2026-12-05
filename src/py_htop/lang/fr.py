@@ -36,6 +36,7 @@ CATALOG = {
     "help.filter": "n'afficher que les processus qui correspondent", "help.tree": "vue en arbre",
     "help.fold": "arbre : replier, déplier la branche choisie ; tout replier ou déplier",
     "help.sort": "choisir la colonne de tri", "help.sort_keys": "trier par CPU%, MEM%, TIME+, PID",
+    "help.follow": "suivre le processus choisi quand la liste bouge (jusqu'au prochain déplacement)",
     "help.invert": "inverser l'ordre du tri",
     "help.user": "n'afficher que les processus d'un utilisateur",
     "help.nice": "priorité plus haute (nice −) / plus basse (nice +)",

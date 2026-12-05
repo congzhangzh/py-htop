@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-d", "--delay", type=int, default=15, metavar="TENTHS",
                     help="the refresh interval in tenths of a second (as htop; default 15)")
     ap.add_argument("--debug", action="store_true", help="open with the debug overlay shown")
+    ap.add_argument("--ipc", action="store_true",
+                    help="serve the debug channel (owner-only) that py-htop-ctl reads and drives")
     a = ap.parse_args(argv)
     if a.version:
         print(version())
@@ -87,14 +89,20 @@ def _interactive(col, a) -> int:
               file=sys.stderr)
         return 2
     tm = term.open()
+    server = None
     try:
         app = App(col, default_ops(fake=a.fake), tm.input, tm.renderer, tm.caps,
                   interval=max(a.delay, 1) / 10.0)
         app.state.overlay = a.debug
-        app.run()
+        if a.ipc:
+            from py_htop import ipc
+            server = ipc.serve(app)
+        app.run(server)
     except KeyboardInterrupt:          # Ctrl+C: read() raises it (comp-term); leave quietly
         return 130
     finally:
+        if server is not None:
+            server.close()
         tm.close()
         col.close()
     return 0
