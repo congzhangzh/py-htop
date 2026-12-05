@@ -158,15 +158,18 @@ def main() -> int:
         pids = process_rows(screen())
         sorted_ok = (got["P"][0] == "cpu" and got["M"][0] == "mem" and got["N"][0] == "pid"
                      and got["N"][1] is False and pids == sorted(pids) and len(pids) >= 10)
-        check("sort P M N", sorted_ok, f"{got}; N rows {pids[:5]}…")
+        check("sort P M N", sorted_ok, f"{got}; N rows {pids[:5]}...")
 
         # -- a tag survives a refresh --------------------------------------------------------
         check("nothing tagged", tagged() == [], fatal=True)
         err = ctl_ok("select", str(child.pid), "space")
         first = tagged()
         f0 = ctl_json("timings").get("frames", 0)
-        time.sleep(2.5)                              # the real collector refreshes each second
-        f1 = ctl_json("timings").get("frames", 0)
+        t1, end = time.monotonic(), time.monotonic() + 60
+        f1 = f0                                      # a refresh: >= 1.5 s (the interval is 1 s)
+        while time.monotonic() < end and (f1 < f0 + 2 or time.monotonic() - t1 < 1.5):
+            time.sleep(0.25)                         # and two frames (a Windows frame: ~4 s)
+            f1 = ctl_json("timings").get("frames", 0)
         after = tagged()
         check("tag survives refresh", first == after == [child.pid] and f1 > f0,
               f"{err} tagged {first} -> {after}, frames {f0} -> {f1}")
@@ -239,7 +242,7 @@ def main() -> int:
     ok = bool(checks) and all(c["ok"] for c in checks.values())
     print(json.dumps({"ok": ok, "os": sys.platform, "version": version, "pid": SERVER_PID,
                       "seconds": round(time.monotonic() - T0, 1), "checks": checks},
-                     ensure_ascii=False))
+                     ensure_ascii=True))         # ASCII: the same bytes in any console code page
     return 0 if ok else 1
 
 
