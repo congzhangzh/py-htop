@@ -11,6 +11,9 @@ Per refresh (spike v2: 1.0 ms for 662 processes, against psutil's 30 ms):
 The user comes from the uid in the table (getpwuid, cached by uid), so it is never pending; the
 command line (sysctl KERN_PROCARGS2, refused for other users' processes) goes off the refresh
 (collect/_extras.py), cached by (pid, start time).
+Threads (want_threads, the H key; none of it runs otherwise): for a process with more than one
+thread, proc_pidinfo(PROC_PIDLISTTHREADS) lists its thread ids and PROC_PIDTHREADINFO gives each one's
+times, run state, priority and name; another user's process refuses both (no rows, Proc.denied is set).
 """
 from __future__ import annotations
 
@@ -24,11 +27,18 @@ import time
 from py_htop.collect._extras import Extras
 from py_htop.collect._net import listing_cached, make_nics, pernic_cached, psutil_totals_cached
 from py_htop.collect.gpu import Gpus
-from py_htop.model import Proc, Snapshot, SystemInfo
+from py_htop.model import Proc, Snapshot, SystemInfo, Thread
 
 CTL_KERN, KERN_PROC, KERN_PROC_ALL, KERN_ARGMAX, KERN_PROCARGS2 = 1, 14, 0, 8, 49
 ENOMEM = 12
 PROC_PIDTASKINFO, TASKINFO_SIZE = 4, 96
+PROC_PIDTHREADINFO, PROC_PIDLISTTHREADS, THREADINFO_SIZE = 5, 6, 112
+# struct proc_threadinfo: pth_user_time Q, pth_system_time Q (mach ticks), pth_cpu_usage i,
+# pth_policy i, pth_run_state i (TH_STATE_*), pth_flags i, pth_sleep_time i, pth_curpri i,
+# pth_priority i, pth_maxpriority i, pth_name[64]
+_THREADINFO = struct.Struct("<QQiiiiiiii64s")
+# TH_STATE_RUNNING 1, STOPPED 2, WAITING 3, UNINTERRUPTIBLE 4, HALTED 5
+_THSTATE = {1: "R", 2: "T", 3: "S", 4: "D", 5: "T"}
 RUSAGE_INFO_V2, RUSAGE_V2_SIZE = 2, 160
 # struct rusage_info_v2: ri_diskio_bytesread at 144, ri_diskio_byteswritten at 152 (bytes that
 # went to storage; another user's process refuses it, as proc_pidinfo)
@@ -56,6 +66,7 @@ class _TB(ctypes.Structure):
 
 class MacCollector:
     name = "macos"
+    want_threads = False       # the app sets it while H shows the threads
 
     def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0):
         if not available():
@@ -136,6 +147,7 @@ class MacCollector:
         pidinfo, ti, tick, task = self._pidinfo, self._ti, self._tick, _TASK.unpack_from
         extras = self.extras
         rusage, ru, rd_io = self._rusage, self._ru, _RUSAGE_IO.unpack_from
+        want_threads = self.want_threads
         deadline = extras.deadline()
         procs: list[Proc] = []
         keys = []
@@ -163,6 +175,8 @@ class MacCollector:
                 p.io_why = "denied"
             else:
                 p.io_read, p.io_write = rd_io(ru, 144)
+            if want_threads and thr > 1 and not denied:
+                p.thread_list = self._threads(pid, thr)
             ex = extras.get(pid, key, None, deadline)
             if ex is not None:
                 p.cmdline = ex[1]
@@ -173,6 +187,22 @@ class MacCollector:
         self.gpus.fill(procs, system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
+
+    def _threads(self, pid: int, count: int) -> list[Thread] | None:
+        """The process's threads: the ids from PROC_PIDLISTTHREADS, then PROC_PIDTHREADINFO each.
+        None when the OS refuses (another user's process) or the process has gone."""
+        room = count + 16                     # threads may start between the two calls
+        ids = (ctypes.c_uint64 * room)()
+        got = self._pidinfo(pid, PROC_PIDLISTTHREADS, 0, ids, room * 8)
+        if got <= 0:
+            return None
+        tick, buf, out = self._tick, ctypes.create_string_buffer(THREADINFO_SIZE), []
+        for i in range(min(got // 8, room)):
+            if self._pidinfo(pid, PROC_PIDTHREADINFO, ids[i], buf, THREADINFO_SIZE) != THREADINFO_SIZE:
+                continue                      # the thread ended meanwhile
+            out.append(decode_thread(ids[i], buf.raw, tick))
+        out.sort(key=lambda th: th.tid)
+        return out or None
 
     def _meters(self) -> SystemInfo:
         libc = self._libc
@@ -231,6 +261,14 @@ class MacCollector:
     def close(self) -> None:
         self.extras.close()
         self.gpus.close()
+
+
+def decode_thread(tid: int, raw: bytes, tick: float) -> Thread:
+    """One struct proc_threadinfo: times in mach ticks (`tick` seconds each), run state, the current
+    priority and the name (NUL-padded, often empty)."""
+    ut, st, _usage, _policy, run, _flags, _sleep, curpri, _pri, _maxpri, name = _THREADINFO.unpack_from(raw, 0)
+    return Thread(tid, _THSTATE.get(run, "?"), (ut + st) * tick, curpri,
+                  name.split(b"\0", 1)[0].decode("utf-8", "replace"))
 
 
 def parse_procargs(raw: bytes) -> str:

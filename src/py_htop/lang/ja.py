@@ -61,4 +61,8 @@ CATALOG = {
     "help.tabs": "タブを切り替え：プロセス、I/O、ネットワーク（名前のクリックでも可）",
     "key.pause": "停止", "key.resume": "再開",
     "key.save_info": "情報保存", "key.save_view": "表示保存", "key.stats": "統計",
+    "help.threads": "プロセスの下にユーザースレッドを表示/非表示（プロセスタブのみ）",
+    "foot.thread_proc": "[スレッド：PID {pid} に作用]",
+    "foot.thread_na": "[スレッド：読み取り不可]",
+    "msg.threads_tab": "スレッドは「プロセス」タブにあります：Tab で移動",
 }

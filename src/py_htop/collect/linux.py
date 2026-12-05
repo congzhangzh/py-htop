@@ -19,6 +19,10 @@ a process, a third more than the whole refresh; so a process whose stat line did
 slept) has its I/O read every 4th refresh only, the others reuse the last bytes (a rate then
 shows 0 for up to 3 refreshes, and the whole of its I/O in the 4th). Another user's process refuses the open (EACCES) without root: None, io_why "denied",
 remembered per process; a kernel without I/O accounting has no file: io_why "n/a".
+Threads (want_threads, the H key): /proc/<pid>/task/<tid>/stat of each thread (its comm sits in the
+stat line, so no second file), for the processes with more than one thread; read afresh each
+refresh, open and close (no descriptors held: H is the rare view). A process we may not list, or
+that has gone, has none (thread_list None), no error. Nothing of this runs while want_threads is False.
 """
 from __future__ import annotations
 
@@ -31,7 +35,7 @@ from py_htop.collect._extras import Extras
 from py_htop.collect._net import (listing_cached, make_nics, parse_proc_net_dev_pernic,
                                    totals_of)
 from py_htop.collect.gpu import _AUTO, Gpus
-from py_htop.model import Proc, Snapshot, SystemInfo
+from py_htop.model import Proc, Snapshot, SystemInfo, Thread
 
 _SPARE_FDS = 64   # left for everything else in the process
 
@@ -42,6 +46,7 @@ def available() -> bool:
 
 class LinuxCollector:
     name = "linux"
+    want_threads = False       # the app sets it while H shows the threads
 
     def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0,
                  keep_open: bool = True, proc: str = "/proc", gpus: Gpus | None = None):
@@ -181,6 +186,39 @@ class LinuxCollector:
         self._io_last[pid] = (data, v)
         return v
 
+    def _threads(self, pid: bytes) -> list[Thread] | None:
+        """The threads of one process from /proc/<pid>/task/*/stat; None if the list is refused
+        or the process is gone. A thread that exits while we read is left out."""
+        base = self._proc + b"/" + pid + b"/task"
+        try:
+            tids = os.listdir(base)
+        except OSError:
+            return None
+        hz, out = self._hz, []
+        for tid in tids:
+            if not tid.isdigit():
+                continue
+            try:
+                fd = os.open(base + b"/" + tid + b"/stat", os.O_RDONLY)
+            except OSError:
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                continue
+            finally:
+                os.close(fd)
+            r = data.rfind(b")")
+            try:
+                f = data[r + 2:].split()
+                out.append(Thread(int(tid), chr(f[0][0]), (int(f[11]) + int(f[12])) / hz,
+                                  int(f[15]),
+                                  data[data.find(b"(") + 1:r].decode("utf-8", "replace")))
+            except (IndexError, ValueError):
+                continue
+        out.sort(key=lambda th: th.tid)
+        return out or None
+
     def _user(self, uid: int) -> str:
         u = self._users.get(uid)
         if u is None:
@@ -198,6 +236,7 @@ class LinuxCollector:
         fds, stat, pread, parsed = self._fds, self._stat, os.pread, self._parsed
         extras, io_of = self.extras, self._io
         io_no, io_last, rounds = self._io_no, self._io_last, self._rounds
+        want_threads = self.want_threads
         done, get = extras._done, extras.get       # the hot loop: a known key is one dict get
         deadline = extras.deadline()
         procs: list[Proc] = []
@@ -240,6 +279,8 @@ class LinuxCollector:
             ex = done.get(key) or get(v[0], key, pid, deadline) or (None, None)
             p = Proc(v[0], v[1], v[2], ex[0], v[3], v[4], v[5], v[6], v[7], v[8], v[9],
                      v[10], ex[1])
+            if want_threads and v[6] > 1:
+                p.thread_list = self._threads(pid)
             if asleep and (rounds + v[0]) & 3:   # its stat line is unchanged: its I/O is read
                 lastio = io_last.get(pid)         # every 4th refresh (a sleeper's bytes are the
                 if lastio is not None:            # same: a refresh in the sum costs 8 us a process)

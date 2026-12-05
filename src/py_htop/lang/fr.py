@@ -66,4 +66,8 @@ CATALOG = {
     "help.tabs": "changer d'onglet : Processus, E/S, Réseau (ou cliquer son nom)",
     "key.pause": "Pause", "key.resume": "Reprise",
     "key.save_info": "Garder infos", "key.save_view": "Garder vue", "key.stats": "Stats",
+    "help.threads": "afficher ou masquer les threads sous leur processus (onglet Processus)",
+    "foot.thread_proc": "[thread : agit sur PID {pid}]",
+    "foot.thread_na": "[threads illisibles]",
+    "msg.threads_tab": "Les threads sont dans l'onglet Processus : Tab pour y aller",
 }

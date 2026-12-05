@@ -26,7 +26,7 @@ import time
 from py_htop.collect._extras import Extras
 from py_htop.collect._net import listing_cached, make_nics, pernic_cached, psutil_totals_cached
 from py_htop.collect.gpu import Gpus
-from py_htop.model import Proc, Snapshot, SystemInfo
+from py_htop.model import Proc, Snapshot, SystemInfo, Thread
 from py_htop.ops import WIN_CLASS_NICE
 
 EPOCH_DIFF = 11644473600          # seconds from 1601-01-01 (FILETIME) to 1970-01-01
@@ -48,6 +48,40 @@ _PROC_SIZE = 0x100
 _THREAD = struct.Struct("<68xII4x")
 _THREAD_SIZE = 0x50
 _RUNNING, _WAITING, _SUSPENDED = 2, 5, 5   # KTHREAD_STATE Running, Waiting; KWAIT_REASON Suspended
+# the same record in full, for the thread view (H): KernelTime q at 0, UserTime q at 8 (100 ns),
+# ClientId.UniqueThread Q at 48, Priority i at 56, ThreadState I at 68, WaitReason I at 72
+_THREADX = struct.Struct("<qq32xQi8xII4x")
+# KTHREAD_STATE -> the letter of Proc.state: Ready, Running, Standby, DeferredReady run (or wait for a
+# core); Waiting and Transition sleep; Terminated is a zombie; Initialized is "I"
+_TSTATE = {0: "I", 1: "R", 2: "R", 3: "R", 4: "Z", 5: "S", 6: "S", 7: "R", 9: "S"}
+# KWAIT_REASON (wdm.h / ntddk, the documented values) in short words; the Wr* reasons are the same
+# waits through the newer path, so they share the word
+_WAIT_WORDS = ("Executive", "FreePage", "PageIn", "PoolAlloc", "Delay", "Suspended", "UserReq",
+               "Executive", "FreePage", "PageIn", "PoolAlloc", "Delay", "Suspended", "UserReq",
+               "EventPair", "Queue", "LpcRecv", "LpcReply", "VirtMem", "PageOut", "Rendezvous",
+               "KeyedEvent", "Terminated", "ProcSwap", "CpuRate", "CalloutStack", "Kernel",
+               "Resource", "PushLock", "Mutex", "QuantumEnd", "DispatchInt", "Preempted", "Yield",
+               "FastMutex", "GuardedMutex", "Rundown", "AlertById", "DeferPreempt", "PhysFault",
+               "IoRing", "MdlCache")
+
+
+def wait_word(reason: int) -> str:
+    """A waiting thread's KWAIT_REASON as the state cell shows it: "W:UserReq", "W:Suspended"."""
+    return "W:" + (_WAIT_WORDS[reason] if 0 <= reason < len(_WAIT_WORDS) else f"#{reason}")
+
+
+def read_threads(mv, off: int, n: int) -> list[Thread]:
+    """The n SYSTEM_THREAD_INFORMATION records at `off` of the process table, as Threads (no names:
+    GetThreadDescription needs an OpenThread per thread, ~tens of microseconds each, which a
+    refresh of thousands of threads cannot afford)."""
+    out = []
+    for kt, ut, tid, prio, tstate, wait in _THREADX.iter_unpack(mv[off:off + n * _THREAD_SIZE]):
+        waiting = tstate == _WAITING
+        state = "T" if waiting and wait == _SUSPENDED else _TSTATE.get(tstate, "?")
+        out.append(Thread(tid, state, (kt + ut) / 1e7, prio, "", 0.0,
+                          wait_word(wait) if waiting else ""))
+    out.sort(key=lambda th: th.tid)
+    return out
 # SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: Idle, Kernel (idle included), User, Dpc, Interrupt, count
 _CPU = struct.Struct("<qqqqqI4x")
 # SYSTEM_PAGEFILE_INFORMATION: NextEntryOffset, TotalSize, TotalInUse, PeakUsage (pages), name
@@ -90,6 +124,7 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 class WindowsCollector:
     name = "windows"
+    want_threads = False       # the app sets it while H shows the threads
 
     def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0):
         if not available():
@@ -185,6 +220,7 @@ class WindowsCollector:
         unpack, tunpack = _PROC.unpack_from, _THREAD.iter_unpack
         extras = self.extras
         deadline = extras.deadline()
+        want_threads = self.want_threads
         procs: list[Proc] = []
         keys = []
         threads_total = running = 0
@@ -223,6 +259,8 @@ class WindowsCollector:
             ex = extras.get(pid, key, None, deadline)
             if ex is not None:
                 p.user, p.cmdline = ex
+            if want_threads and nthr > 1:     # the records are in the buffer already: no more calls
+                p.thread_list = read_threads(mv, off + _PROC_SIZE, nthr)
             procs.append(p)
             if not nxt:
                 break

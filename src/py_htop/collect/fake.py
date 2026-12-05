@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 
-from py_htop.model import Gpu, Nic, Proc, Snapshot, SystemInfo
+from py_htop.model import Gpu, Nic, Proc, Snapshot, SystemInfo, Thread
 
 _NAMES = ["init", "systemd", "bash", "python3.14", "py-htop", "ghostty", "sshd", "pys",
           "浏览器", "テスト", "éditeur", "🐍worker", "postgres", "nginx", "code"]
@@ -18,6 +18,7 @@ _USERS = ["root", "alice", "bob", "聪", "système"]
 
 class FakeCollector:
     name = "fake"
+    want_threads = False
 
     def __init__(self, n: int | None = None, seed_time: float = 1_700_000_000.0):
         self.n = n or int(os.environ.get("PY_HTOP_FAKE_N", "300"))
@@ -35,6 +36,13 @@ class FakeCollector:
             io_read_rate=float(r_step), io_write_rate=float(w_step))
         ppid = 0 if i == 0 else (i - 1) // 4 + 1 if i < 40 else (i % 40) + 1
         busy = (i * 7 + self.rounds * 3) % 23 == 0
+        threads = None
+        if self.want_threads and i % 9 > 0 and i != 17:   # more than one thread; 17 is "denied"
+            threads = [Thread(pid * 100 + j, "R" if busy and j == 0 else "S",
+                              self.rounds * (0.5 if busy and j == 0 else 0.0) + j * 0.25,
+                              20 + j % 3, f"worker-{j}" if j else _NAMES[i % len(_NAMES)],
+                              wait="W:UserReq" if j == 2 else "")
+                       for j in range(1 + i % 9)]
         return Proc(
             pid=pid, ppid=ppid, name=_NAMES[i % len(_NAMES)], user=_USERS[i % len(_USERS)],
             state="R" if busy else "S", nice=(i % 5) - 2, priority=20 + (i % 5) - 2,
@@ -42,7 +50,7 @@ class FakeCollector:
             cpu_time=self.rounds * (0.9 if busy else 0.01) + i * 0.5,
             start_time=self.base + i, cmdline=f"/usr/bin/{_NAMES[i % len(_NAMES)]} --id {pid}",
             denied=i % 97 == 96, gpu_pct=float((i * 11 + self.rounds * 5) % 40) if i % 6 == 0 else 0.0,
-            io_why="denied" if i == 17 else "", **io)
+            io_why="denied" if i == 17 else "", thread_list=threads, **io)
 
     def collect(self) -> Snapshot:
         t0 = time.perf_counter()

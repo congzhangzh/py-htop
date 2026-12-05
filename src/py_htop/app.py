@@ -28,6 +28,7 @@ class State:
     sort: str = "cpu"            # a column key (ui/columns.py): pid user pri ni virt res s cpu mem time command
     reverse: bool = True
     tree: bool = False
+    threads: bool = False        # H: user threads under their process (the Processes tab only)
     filter: str = ""
     search: str = ""
     user: str | None = None      # `u`: only this user's processes
@@ -94,6 +95,9 @@ class App:
         return changed
 
     def _collect(self) -> None:
+        # the collectors read thread data only while it is shown (a collector without the flag, a
+        # test's double, just gets the attribute)
+        self.collector.want_threads = self.state.threads and self.state.tab == "processes"
         snap = self.collector.collect()
         rates(self.snap, snap)
         self.snap = snap
