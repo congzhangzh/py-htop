@@ -15,6 +15,8 @@ A collector:
 - reads user threads (Proc.thread_list) only while `want_threads` is True (the app sets it when
   H is on): nothing is read, and no time is spent, otherwise. A process with one thread, and one
   whose threads the OS refuses, keep thread_list None.
+- reads the sockets (SystemInfo.conns, collect/conns.py) only while `want_conns` is True (the app sets it
+  while the Network tab is shown): otherwise nothing is read, nothing imported, no time spent.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ __all__ = ["Collector", "Proc", "Snapshot", "SystemInfo", "default_collector", "
 class Collector(Protocol):
     name: str
     want_threads: bool
+    want_conns: bool
 
     def collect(self) -> Snapshot: ...
 
@@ -86,6 +89,12 @@ def rates(prev: Snapshot | None, cur: Snapshot) -> None:
     dt = cur.taken - prev.taken
     if dt <= 0:
         return
+    if cur.system.conns and prev.system.conns:      # a connection by its two endpoints: bytes since last time
+        was = {(c.proto, c.laddr, c.lport, c.raddr, c.rport): c for c in prev.system.conns}
+        for c in cur.system.conns:
+            o = was.get((c.proto, c.laddr, c.lport, c.raddr, c.rport))
+            if o is not None and c.rx is not None and o.rx is not None and c.tx is not None and o.tx is not None:
+                c.rx_rate, c.tx_rate = max(0, c.rx - o.rx) / dt, max(0, c.tx - o.tx) / dt
     a, b = prev.system, cur.system
     nd = b.net_at - a.net_at if a.net_at and b.net_at else dt
     if a.net_ok and b.net_ok:                 # a counter that went down (an interface left): 0

@@ -10,6 +10,7 @@ from typing import Callable
 
 from py_htop.model import Nic, Proc
 from py_htop.term.text import fit
+from py_htop.term.text import width as text_width
 
 
 def mem(b: int) -> str:
@@ -126,7 +127,50 @@ IO_COLUMNS: list[Column] = [
     BY_KEY["command"],
 ]
 IO_BY_KEY = {c.key: c for c in IO_COLUMNS}
-ALL_BY_KEY = {**BY_KEY, **IO_BY_KEY}      # every sort key of the list tabs
+
+
+def endpoint(addr: str, port: int, w: int) -> str:
+    """`addr:port` (IPv6 as `[addr]:port`) in w cells: the address is cut (marked ~), never the port. A
+    socket with no peer reads `*:*`; one bound to every address, `*:port`."""
+    if not addr or addr in ("0.0.0.0", "::"):
+        return f"*:{port}" if port else "*:*"
+    tail = f":{port}"
+    head = f"[{addr}]" if ":" in addr else addr
+    if text_width(head + tail) <= w:
+        return head + tail
+    return fit(head, max(w - len(tail) - 1, 1)).rstrip() + "~" + tail
+
+
+def _cnone(v):
+    return -1 if v is None else v
+
+
+def conn_pid_text(c) -> str:
+    return "-" if c.pid is None else str(c.pid)
+
+
+# the Network tab (connections): one row per socket (a ConnRow of listing.py); the keys differ from the
+# process tab's ("cpid", not "pid") so the sort of each tab stays its own
+CONN_COLUMNS: list[Column] = [
+    Column("proto", "col.proto", 5, "<", lambda r, _: r.conn.proto, lambda r, _: r.conn.proto, numeric=False),
+    Column("local", "col.local", 25, "<", lambda r, _: endpoint(r.conn.laddr, r.conn.lport, 25),
+           lambda r, _: (r.conn.lport, r.conn.laddr), numeric=False),
+    Column("remote", "col.remote", 25, "<", lambda r, _: endpoint(r.conn.raddr, r.conn.rport, 25),
+           lambda r, _: (r.conn.rport, r.conn.raddr), numeric=False),
+    Column("cstate", "col.cstate", 12, "<", lambda r, _: r.conn.state or "-", lambda r, _: r.conn.state,
+           numeric=False),
+    Column("cpid", "col.pid", 7, ">", lambda r, _: conn_pid_text(r.conn),
+           lambda r, _: (r.conn.pid is None, r.conn.pid or 0), numeric=False),
+    Column("process", "col.process", 0, "<", lambda r, _: r.name or "-", lambda r, _: r.name.lower(),
+           numeric=False),
+    Column("crxs", "col.rxs", 10, ">", lambda r, _: per_s(r.conn.rx_rate), lambda r, _: _cnone(r.conn.rx_rate)),
+    Column("ctxs", "col.txs", 10, ">", lambda r, _: per_s(r.conn.tx_rate), lambda r, _: _cnone(r.conn.tx_rate)),
+    Column("crx", "col.rxtotal", 8, ">", lambda r, _: size(r.conn.rx), lambda r, _: _cnone(r.conn.rx)),
+    Column("ctx", "col.txtotal", 8, ">", lambda r, _: size(r.conn.tx), lambda r, _: _cnone(r.conn.tx)),
+]
+CONN_BY_KEY = {c.key: c for c in CONN_COLUMNS}
+CONN_DEFAULT = ("proto", "local", "remote", "cstate", "cpid", "process")   # the bandwidth ones are optional
+ALL_BY_KEY = {**BY_KEY, **IO_BY_KEY, **CONN_BY_KEY}      # every sort key of the list tabs
 
 
 def addr_text(addrs: list[str], w: int) -> str:
@@ -180,6 +224,6 @@ def pid_width(procs: list[Proc], threads: bool = False) -> int:
 
 
 def width(c: Column, pid_cells: int) -> int:
-    return pid_cells if c.key == "pid" else c.width
+    return pid_cells if c.key in ("pid", "cpid") else c.width
 # numbers the OS refused us (Proc.denied) read as this, not as a misleading zero
 DENIED_COLS = {"virt", "res", "cpu", "mem", "time"}

@@ -125,6 +125,7 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 class WindowsCollector:
     name = "windows"
     want_threads = False       # the app sets it while H shows the threads
+    want_conns = False         # the app sets it while the Network tab (the sockets) is shown
 
     def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0):
         if not available():
@@ -269,6 +270,9 @@ class WindowsCollector:
         system = self._meters()
         system.tasks, system.threads, system.running = len(procs), threads_total, running
         self.gpus.fill(procs, system)
+        if self.want_conns:                # the Network tab is shown: its sockets (nothing otherwise)
+            from py_htop.collect import conns
+            conns.fill_for(self, system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 

@@ -45,9 +45,14 @@ class State:
     hscroll: int = 0             # cells the list and its header are scrolled left (htop's scrollH)
     paused: bool = False         # Z: the list and the meters stay as they are (no collection)
     columns: tuple = ()          # the column keys shown, in table order; () = all (settings file)
-    tab: str = "processes"       # processes | io | network (Tab cycles; Y saves it)
+    tab: str = "processes"       # processes | io | conns (labelled Network) | network (labelled Adapters);
+                                 # Tab cycles, Y saves it. "network" is the per-interface tab since before
+                                 # the connections view existed, so a saved `tab = "network"` still opens it
     io_sort: str = "rrate"       # the I/O tab's own sort (column key) and direction
     io_reverse: bool = True
+    conn_sort: str = "local"     # the Network (connections) tab's own sort (column key) and direction
+    conn_reverse: bool = False
+    conn_columns: tuple = ()     # its column keys shown; () = proto local remote state pid process
     net_selected: int = 0        # the Network tab's own selection (a row of the nics) and top row
     net_top: int = 0
 
@@ -98,6 +103,7 @@ class App:
         # the collectors read thread data only while it is shown (a collector without the flag, a
         # test's double, just gets the attribute)
         self.collector.want_threads = self.state.threads and self.state.tab == "processes"
+        self.collector.want_conns = self.state.tab == "conns"
         snap = self.collector.collect()
         rates(self.snap, snap)
         self.snap = snap

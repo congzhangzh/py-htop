@@ -296,8 +296,12 @@ def test_h_on_the_io_tab_points_to_the_processes_tab_and_io_is_unchanged():
     press(app, inp, "tab", "H")
     assert not app.state.threads and app.state.message == i18n.t("msg.threads_tab")
     press(app, inp, "tab")
+    assert app.state.tab == "conns"
+    press(app, inp, "H")                                     # the Network (sockets) tab: its keys note
+    assert not app.state.threads and app.state.message == i18n.t("msg.not_here_conns")
+    press(app, inp, "tab")
     assert app.state.tab == "network"
-    press(app, inp, "H")                                     # the Network tab: its keys note, as before
+    press(app, inp, "H")                                     # the Adapters tab: its keys note, as before
     assert not app.state.threads and app.state.message == i18n.t("msg.not_here")
     press(app, inp, "tab", "H")                              # back on the Processes tab
     assert app.state.threads
@@ -306,7 +310,7 @@ def test_h_on_the_io_tab_points_to_the_processes_tab_and_io_is_unchanged():
     assert app.state.tab == "io" and not any(isinstance(r, listing.ThreadRow) for r in app.visible)
     app._collect()
     assert app.collector.want_threads is False
-    press(app, inp, "tab", "tab")                            # network, then processes again
+    press(app, inp, "tab", "tab", "tab")                     # sockets, adapters, then processes again
     assert app.state.tab == "processes" and any(p.thread_list for p in app.snap.procs)
     assert before
 

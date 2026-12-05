@@ -56,7 +56,7 @@ def test_wide_screen_one_line_f_keys_then_only_our_four_buttons():
     assert last.index("F10Quit") < last.index("ZPause") < last.index("wSave Info") < last.index("YSave View") < last.index("DStats")
     for gone in ("Tab", "Shot", "Snap", "Debug"):
         assert gone not in last
-    assert [b[3] for b in app.layout["kbtn"]] == ["Z", "w", "Y", "D"]
+    assert [b[3] for b in app.layout["kbtn"]] == ["Z", "w", "Y", "D", "H"]
 
 
 def test_narrow_screen_puts_them_on_a_second_line_and_the_list_loses_a_row():
@@ -153,3 +153,16 @@ def test_narrow_layout_is_one_line_per_gpu_with_the_name_as_label():
     swp = next(i for i, r in enumerate(rows) if r.startswith("Swp["))
     assert "NVIDIA RTX 5070[" in rows[swp + 1]
     assert "AMD 610M[" in rows[swp + 2] and "Apple M5[" in rows[swp + 3]
+
+
+@pytest.mark.parametrize("size", [(200, 40), (80, 40)])
+def test_the_threads_button_after_stats_toggles_h(size):
+    app, inp = make(size)
+    rows = app.screen.text()
+    line = next(r for r in rows[-2:] if "DStats" in r)
+    assert line.index("DStats") < line.index("HThreads")
+    assert not app.state.threads
+    click(app, inp, "HThreads")
+    assert app.state.threads
+    click(app, inp, "HThreads")
+    assert not app.state.threads

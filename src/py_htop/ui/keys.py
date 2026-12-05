@@ -53,9 +53,21 @@ def _sel(app: "App"):
 
 
 def _targets(app: "App") -> list[int]:
-    """The tagged processes, else the selected one (htop)."""
+    """The tagged processes, else the selected one (htop); a socket row acts on its owner, and one with
+    no known owner on nothing."""
     sel = _sel(app)
-    return sorted(app.state.tagged) or ([sel.pid] if sel else [])
+    return sorted(app.state.tagged) or ([sel.pid] if sel is not None and sel.pid is not None else [])
+
+
+def _no_owner(app: "App", force: bool = False) -> bool:
+    """On the Network tab a selected socket with no known owner refuses an operation, with the reason in
+    the footer (and nothing is sent). True when it did."""
+    st, sel = app.state, _sel(app)
+    if st.tab == "conns" and sel is not None and sel.pid is None and (force or not st.tagged):
+        from py_htop.ui.view import conn_reason
+        st.message = t("msg.conn_nopid", why=conn_reason(app))
+        return True
+    return False
 
 
 def _move(app: "App", to: int) -> None:
@@ -80,8 +92,10 @@ def _printable(ev: Key) -> str:
     return ev.key if len(ev.key) == 1 and ev.key.isprintable() else ""
 
 
-TAB_ORDER = ("processes", "io", "network")
-# keys that act on the process list: ignored on the Network tab, with a note in the footer
+TAB_ORDER = ("processes", "io", "conns", "network")     # labels: Processes, I/O, Network, Adapters
+# keys that make no sense on the sockets' list: the tree, threads, folding, follow, the user, CPU/MEM/TIME sorts
+_NOT_CONNS = {"H", "f5", "t", "F", "-", "+", "=", "*", "u", "P", "M", "T"}
+# keys that act on the process list: ignored on the Adapters tab, with a note in the footer
 _PROCESS_KEYS = {"space", "H", "U", "f3", "/", "f4", "\\", "f5", "t", "F", "-", "+", "=", "*", "f6",
                  "<", ">", ".", "P", "M", "T", "N", "I", "u", "f7", "]", "f8", "[", "f9", "k", "a"}
 
@@ -92,12 +106,14 @@ def _go_tab(app: "App", tab: str) -> None:
         st.tab = tab
         st.follow = None
         st.hscroll = 0
-        if tab == "processes" and st.threads and not st.paused:
-            app._collect()                 # the threads were not read on the other tabs
+        if (tab == "conns" or tab == "processes" and st.threads) and not st.paused:
+            app._collect()                 # the sockets / the threads were not read on the other tabs
 
 
 def _sort_names(st) -> tuple[str, str]:
     """The State fields holding the current list tab's sort column and direction."""
+    if st.tab == "conns":
+        return "conn_sort", "conn_reverse"
     return ("io_sort", "io_reverse") if st.tab == "io" else ("sort", "reverse")
 
 
@@ -114,11 +130,13 @@ def _set_sort(app: "App", key: str, toggle: bool = False) -> None:
 def _open_menu(app: "App", mode: str) -> None:
     st = app.state
     if mode == "sort":
-        app.menu_items = [c.key for c in (IO_COLUMNS if st.tab == "io" else COLUMNS)]
+        from py_htop.ui.view import active
+        app.menu_items = [c.key for c in (IO_COLUMNS if st.tab == "io" else
+                                          active(st, app.snap) if st.tab == "conns" else COLUMNS)]
         cur = getattr(st, _sort_names(st)[0])
         st.menu = app.menu_items.index(cur) if cur in app.menu_items else 0
     elif mode == "signal":
-        if not _targets(app):
+        if _no_owner(app) or not _targets(app):
             return
         app.menu_targets = _targets(app)  # fixed now: the list may move before Enter
         app.menu_items = list(app.ops.signals())
@@ -129,7 +147,9 @@ def _open_menu(app: "App", mode: str) -> None:
         st.menu = app.menu_items.index(st.user) if st.user in app.menu_items else 0
     elif mode == "affinity":
         sel = _sel(app)
-        if sel is None:
+        if sel is None or _no_owner(app):
+            return
+        if sel.pid is None:
             return
         got = app.ops.get_affinity(sel.pid)
         if not isinstance(got, list):     # a Result: why we may not read it
@@ -145,6 +165,8 @@ def _open_menu(app: "App", mode: str) -> None:
 
 
 def _nice(app: "App", delta: int) -> None:
+    if _no_owner(app):
+        return
     procs = {p.pid: p for p in (app.snap.procs if app.snap else [])}
     results = []
     for pid in _targets(app):
@@ -211,7 +233,9 @@ def _list(app: "App", ev: Key) -> None:
     net = st.tab == "network"
     here = st.net_selected if net else st.selected
     if k == "tab":
-        _go_tab(app, TAB_ORDER[(TAB_ORDER.index(st.tab) + (-1 if ev.shift else 1)) % 3])
+        _go_tab(app, TAB_ORDER[(TAB_ORDER.index(st.tab) + (-1 if ev.shift else 1)) % len(TAB_ORDER)])
+    elif st.tab == "conns" and not ev.ctrl and k in _NOT_CONNS:
+        st.message = t("msg.not_here_conns")
     elif net and not ev.ctrl and k in _PROCESS_KEYS:
         st.message = t("msg.not_here")
     elif k in ("q", "f10") and not ev.ctrl:
@@ -241,7 +265,9 @@ def _list(app: "App", ev: Key) -> None:
         _move(app, (len(app.snap.system.nics) if net and app.snap else len(app.visible)) - 1)
     elif k == "space":
         sel = _sel(app)
-        if sel:
+        if sel is not None and sel.pid is None:
+            _no_owner(app, True)
+        elif sel:
             st.tagged ^= {sel.pid}
             _move(app, st.selected + 1)
     elif k == "U":
@@ -270,7 +296,7 @@ def _list(app: "App", ev: Key) -> None:
         if st.tab == "io" and k != "N":
             st.message = t("msg.not_here")       # CPU%, MEM% and TIME+ are not on this tab
         else:
-            _set_sort(app, {"P": "cpu", "M": "mem", "T": "time", "N": "pid"}[k])
+            _set_sort(app, {"P": "cpu", "M": "mem", "T": "time", "N": "cpid" if st.tab == "conns" else "pid"}[k])
             if k == "N":
                 setattr(st, _sort_names(st)[1], False)
     elif k == "I":

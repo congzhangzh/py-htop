@@ -42,6 +42,7 @@ def _threads(p) -> list[Thread] | None:
 class PsutilCollector:
     name = "psutil"
     want_threads = False       # the app sets it while H shows the threads
+    want_conns = False         # the app sets it while the Network tab (the sockets) is shown
 
     def __init__(self):
         self.gpus = Gpus()
@@ -87,6 +88,9 @@ class PsutilCollector:
             net_rx=net[0] if net else 0, net_tx=net[1] if net else 0, net_ok=net is not None, net_at=net_at,
             nics=make_nics(pernic_cached(), listing_cached()))
         self.gpus.fill(procs, system)
+        if self.want_conns:                # the Network tab is shown: its sockets (nothing otherwise)
+            from py_htop.collect import conns
+            conns.fill_for(self, system)
         return Snapshot(procs, system, time.monotonic(),
                         (time.perf_counter() - t0) * 1000, self.name)
 
