@@ -8,7 +8,7 @@ Each method collects what htop's list shows: pid, ppid, name, user, state, nice/
 threads, RSS/VIRT, CPU time, start time, command line. Reported per method:
   cold_ms   the first call (every process new: users and command lines looked up)
   wall_ms   the median of the next rounds (steady state: only new processes looked up)
-  cpu_ms    our own CPU time per collection (median); at one refresh a second this is
+  cpu_ms    our own CPU time per collection (the rounds' total / rounds); at one refresh a second this is
             also our own CPU %, times 0.1 (cpu_ms / 1000 ms * 100)
   n         processes seen; denied: processes whose numbers the OS refused us
 The lean paths read the whole table in one call where the OS has one (Windows
@@ -23,10 +23,11 @@ WIN, MAC, LINUX = sys.platform == "win32", sys.platform == "darwin", sys.platfor
 
 
 # --------------------------------------------------------------------------- psutil
-def make_psutil():
+def make_psutil(extras: bool = True):
+    """extras=False leaves out the user and the command line: what each refresh needs anew"""
     import psutil
-    attrs = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
-             "memory_info", "cpu_times", "create_time", "cmdline"]
+    attrs = ["pid", "ppid", "name", "status", "nice", "num_threads",
+             "memory_info", "cpu_times", "create_time"] + (["username", "cmdline"] if extras else [])
 
     def collect():
         out, denied = [], 0
@@ -259,15 +260,17 @@ def bench(collect, rounds: int) -> dict:
     t, c = time.perf_counter(), time.process_time()
     rows, denied = collect()
     cold = (time.perf_counter() - t) * 1000
-    walls, cpus = [], []
+    walls = []
+    c0 = time.process_time()  # in total: Windows' process clock ticks in 15.6 ms steps
     for _ in range(rounds):
-        t, c = time.perf_counter(), time.process_time()
+        t = time.perf_counter()
         rows, denied = collect()
         walls.append((time.perf_counter() - t) * 1000)
-        cpus.append((time.process_time() - c) * 1000)
+    cpu = (time.process_time() - c0) * 1000 / rounds
     return {"cold_ms": round(cold, 2), "wall_ms": round(statistics.median(walls), 2),
-            "wall_min_ms": round(min(walls), 2), "cpu_ms": round(statistics.median(cpus), 2),
-            "n": len(rows), "denied": denied}
+            "wall_min_ms": round(min(walls), 2), "cpu_ms": round(cpu, 2),
+            "n": len(rows), "denied": denied,
+            "cold_extra_ms_per_proc": round((cold - statistics.median(walls)) / max(len(rows), 1), 3)}
 
 
 def main() -> int:
@@ -282,6 +285,7 @@ def main() -> int:
     import psutil
     res["psutil_version"] = psutil.__version__
     res["psutil"] = bench(make_psutil(), a.rounds)
+    res["psutil_no_user_cmd"] = bench(make_psutil(extras=False), a.rounds)
     if lean:
         col = lean()
         res["lean"] = bench(col, a.rounds)
