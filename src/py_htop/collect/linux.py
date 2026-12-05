@@ -8,7 +8,9 @@ Per refresh (spike v2: 7.6 ms for 624 processes, psutil 93 ms):
   A held file refers to its process, not its pid: once the process is gone the read fails
   (ESRCH) and the pid's next process is opened anew. The open-files limit is raised to the
   hard limit when it is lower than what we need; past it, the rest are opened and closed;
-- the meters: /proc/stat (per core, procs_running), /proc/meminfo, /proc/loadavg, /proc/uptime.
+- the meters: /proc/stat (per core), /proc/meminfo, /proc/loadavg, /proc/uptime.
+Running = the listed processes in state R (/proc/stat's procs_running is the whole host's inside
+a container: 22 running of 14 tasks in the demo box).
 Off the refresh (collect/_extras.py): the user (the real uid in /proc/<pid>/status, getpwuid
 cached by uid) and the command line (/proc/<pid>/cmdline), cached by (pid, start time).
 """
@@ -170,20 +172,18 @@ class LinuxCollector:
         extras.seen(keys)
         system = self._meters()
         system.tasks, system.threads = len(procs), threads_total
+        system.running = sum(p.state == "R" for p in procs)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 
     def _meters(self) -> SystemInfo:
         cores: list[tuple[int, int]] = []
-        running = 0
         for line in self._read_meter("stat").splitlines():
             if line.startswith(b"cpu") and line[3:4] != b" ":
                 v = [int(x) for x in line.split()[1:]]
                 idle = v[3] + (v[4] if len(v) > 4 else 0)            # idle + iowait
                 total = sum(v[:8])                                    # guest is inside user
                 cores.append((total - idle, total))
-            elif line.startswith(b"procs_running "):
-                running = int(line.split()[1])
         prev = self._prev_cpu if self._prev_cpu and len(self._prev_cpu) == len(cores) else None
         self._prev_cpu = cores
         pct = []
@@ -204,7 +204,7 @@ class LinuxCollector:
                           swap_total=mem.get(b"SwapTotal", 0),
                           swap_used=mem.get(b"SwapTotal", 0) - mem.get(b"SwapFree", 0),
                           load=(float(la[0]), float(la[1]), float(la[2])),
-                          uptime=float(up[0]), running=running)
+                          uptime=float(up[0]))
 
     # -- the extras, off the refresh -------------------------------------------------------
     def _lookup(self, pid: int, key, hint) -> tuple[str, str]:

@@ -174,7 +174,7 @@ def test_linux_on_a_fake_proc(tmp_path, monkeypatch):
     assert w.rss == 250 * os.sysconf("SC_PAGE_SIZE") and w.vms == 4096000
     assert w.cmdline == "a b c" and p[1].cmdline == ""     # "" once looked up, never None
     s = snap.system
-    assert s.cpu_pct == [20.0, 0.0] and s.load == (0.5, 0.4, 0.3) and s.running == 2
+    assert s.cpu_pct == [20.0, 0.0] and s.load == (0.5, 0.4, 0.3) and s.running == 1  # 42 is R
     assert (s.mem_total, s.mem_used, s.swap_total, s.swap_used) == (1024000, 614400, 51200,
                                                                     30720)
     assert s.uptime == 1234.5 and s.threads == 6
