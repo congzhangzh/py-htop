@@ -105,13 +105,6 @@ def test_settings_path(monkeypatch):
 @pytest.mark.parametrize("code", ["en", "zh", "ja", "fr"])
 @pytest.mark.parametrize("size", [(120, 40), (80, 24), (60, 20)])
 def test_every_screen_lines_up_in_every_language(code, size):
-    from py_htop.term.screen import Screen
-    probe = Screen(3, 1)
-    probe.put(0, 0, "中")
-    probe.put(1, 0, "a")                  # over the right half of a wide character
-    if probe.chars[0][0] != " ":
-        pytest.xfail("needs comp-term's Screen.put: half of a wide character overwritten "
-                     "becomes a space (feature-term 91351cd)")
     i18n.set_lang(code)
     inp = ScriptedInput(size=size)
     app = App(FakeCollector(n=80), FakeOps(), inp, None, PLAIN, interval=0.0)
