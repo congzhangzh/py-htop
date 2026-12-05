@@ -6,6 +6,12 @@ priority, suspend and resume, CPU affinity), in English, Chinese, Japanese and F
 Built for modern terminals (Ghostty, Windows Terminal, kitty, WezTerm); older ones get a
 plainer screen, never a broken one.
 
+![The process list with its meters; sorted by CPU, then by memory; the tree; a search for a root process, and ending it refused with the reason (another user's process); the debug overlay with what a refresh costs](https://raw.githubusercontent.com/congzhangzh/py-htop/main/docs/demo.v1.gif)
+
+![The same screen in Chinese, Japanese and French](https://raw.githubusercontent.com/congzhangzh/py-htop/main/docs/demo-lang.v1.gif)
+
+(Recorded in a container with a made-up workload: see [The demos](#the-demos).)
+
 Not released yet. Once it is on PyPI:
 
 ```
@@ -22,6 +28,15 @@ From a checkout:
 ```
 uv run py-htop --once     # one listing of every process, as text
 ```
+
+## The demos
+
+The GIFs above are recorded with [vhs](https://github.com/charmbracelet/vhs) from the tapes in
+[`docs/`](docs/): `docs/record-demo.sh docs/demo.tape` (and `demo-lang.tape`) builds py-htop
+from the checkout, starts a container as user `demo` on host `demo-box` with a made-up workload
+([`docs/demo/`](docs/demo/)), and records a shell that runs only inside it. A new take gets a new
+version (`demo.v2.gif`) beside the old one. The meters show the recording machine's CPUs,
+memory and load: a container reads them from the host.
 
 ## Layout
 
