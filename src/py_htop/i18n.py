@@ -1,61 +1,113 @@
 """Languages: every string the user reads is t("key"). English is the source; a key missing
 in a language falls back to English, a key missing everywhere shows itself.
 
-FROZEN signatures (interfaces.md). Owner: comp-ui. Catalogs move to one file per language
-(en, zh, ja, fr first; machine translations marked until a person reviews them); the
-detection adds macOS AppleLanguages and Windows GetUserDefaultUILanguage.
+FROZEN signatures (interfaces.md): t, set_lang, detect, lang, LANGS. Owner: comp-ui.
+The catalogs are one module per language in py_htop/lang/ (REVIEW says whether a person has
+read the translation); only the language in use and English are imported.
+
+Which language: `--lang`, else the settings file's `lang`, else the system: PY_HTOP_LANG,
+LC_ALL, LC_MESSAGES, LANG (Linux, macOS, any POSIX), then macOS AppleLanguages, Windows
+GetUserDefaultUILanguage. "C" and "POSIX" mean English.
 """
 from __future__ import annotations
 
+import importlib
 import os
+import sys
 
 LANGS = ("en", "zh", "ja", "fr")
 
-_CATALOG: dict[str, dict[str, str]] = {
-    "en": {
-        "col.pid": "PID", "col.user": "USER", "col.pri": "PRI", "col.ni": "NI",
-        "col.virt": "VIRT", "col.res": "RES", "col.s": "S", "col.cpu": "CPU%",
-        "col.mem": "MEM%", "col.time": "TIME+", "col.command": "Command",
-        "hdr.tasks": "Tasks: {tasks}, {threads} thr; {running} running",
-        "hdr.load": "Load average: {a:.2f} {b:.2f} {c:.2f}", "hdr.uptime": "Uptime: {t}",
-        "hdr.mem": "Mem", "hdr.swp": "Swp",
-        "key.help": "Help", "key.setup": "Setup", "key.search": "Search", "key.filter": "Filter",
-        "key.tree": "Tree", "key.sort": "SortBy", "key.nice_minus": "Nice -",
-        "key.nice_plus": "Nice +", "key.kill": "Kill", "key.quit": "Quit",
-        "ops.other_user": "Not allowed: it is another user's process",
-        "ops.needs_admin": "Not allowed: needs administrator (root) rights",
-        "ops.gone": "The process has already ended", "ops.protected": "The system protects this process",
-        "ops.unsupported": "This system has no such operation", "ops.failed": "It failed: {detail}",
-        "sig.term": "TERM (ask to end)", "sig.kill": "KILL (end now)", "sig.hup": "HUP",
-        "sig.int": "INT", "sig.stop": "STOP (suspend)", "sig.cont": "CONT (resume)",
-        "win.end": "End", "win.end_tree": "End the tree",
-        "pending": "…",
-    },
-    "zh": {"col.command": "命令", "col.user": "用户", "key.quit": "退出", "key.help": "帮助",
-           "key.search": "搜索", "key.filter": "过滤", "key.tree": "树", "key.kill": "结束",
-           "ops.other_user": "不允许：这是其他用户的进程"},
-    "ja": {"col.command": "コマンド", "col.user": "ユーザー", "key.quit": "終了", "key.help": "ヘルプ",
-           "ops.other_user": "許可されていません：他のユーザーのプロセスです"},
-    "fr": {"col.command": "Commande", "col.user": "UTIL.", "key.quit": "Quitter",
-           "key.help": "Aide", "ops.other_user": "Interdit : c'est le processus d'un autre utilisateur"},
-}
-
+_catalogs: dict[str, dict[str, str]] = {}
 _lang = "en"
 
 
-def detect(env: dict[str, str] | None = None) -> str:
+def _catalog(code: str) -> dict[str, str]:
+    cat = _catalogs.get(code)
+    if cat is None:
+        cat = _catalogs[code] = importlib.import_module(f"py_htop.lang.{code}").CATALOG
+    return cat
+
+
+def review(code: str) -> str:
+    """Who checked a language's catalog: "source", "machine" or a reviewer and date."""
+    return importlib.import_module(f"py_htop.lang.{code}").REVIEW
+
+
+def _code(value: str) -> str | None:
+    """'zh_CN.UTF-8', 'ja-JP', 'fr', 'zh-Hans-CN' -> one of LANGS; None if not ours or empty."""
+    v = value.strip().split(":")[0].split(".")[0].split("@")[0]
+    if not v:
+        return None
+    if v in ("C", "POSIX"):
+        return "en"
+    code = v.replace("-", "_").split("_")[0].lower()
+    return code if code in LANGS else None
+
+
+def _macos() -> str | None:
+    """The first of AppleLanguages, through CoreFoundation (no subprocess: fast)."""
+    try:
+        import ctypes
+        import ctypes.util
+        cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+        cf.CFLocaleCopyPreferredLanguages.restype = ctypes.c_void_p
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long,
+                                          ctypes.c_uint32]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        arr = cf.CFLocaleCopyPreferredLanguages()
+        if not arr:
+            return None
+        try:
+            if cf.CFArrayGetCount(arr) < 1:
+                return None
+            buf = ctypes.create_string_buffer(64)
+            if not cf.CFStringGetCString(cf.CFArrayGetValueAtIndex(arr, 0), buf, 64, 0x08000100):
+                return None
+            return buf.value.decode("utf-8", "replace")      # e.g. "zh-Hans-CN"
+        finally:
+            cf.CFRelease(arr)
+    except (OSError, AttributeError, TypeError):
+        return None
+
+
+_WIN_PRIMARY = {0x09: "en", 0x04: "zh", 0x11: "ja", 0x0C: "fr"}
+
+
+def _windows() -> str | None:
+    try:
+        import ctypes
+        langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+    except (OSError, AttributeError):
+        return None
+    return _WIN_PRIMARY.get(langid & 0x3FF)
+
+
+def detect(env: dict[str, str] | None = None, platform: str | None = None) -> str:
     env = os.environ if env is None else env
     for var in ("PY_HTOP_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
         v = env.get(var, "")
         if v:
-            code = v.split(".")[0].split("_")[0].lower()
-            return code if code in LANGS else "en"
+            return _code(v) or "en"          # the first one set decides, as POSIX does
+    platform = platform or sys.platform
+    if platform == "darwin":
+        return _code(_macos() or "") or "en"
+    if platform == "win32":
+        return _windows() or "en"
     return "en"
 
 
 def set_lang(lang: str | None) -> str:
+    """lang if it is one of ours, else the settings' (ui/settings.py), else the system's."""
     global _lang
-    _lang = lang if lang in LANGS else detect()
+    if lang not in LANGS:
+        from py_htop.ui import settings
+        lang = settings.load().get("lang")
+        if lang not in LANGS:
+            lang = detect()
+    _lang = lang
     return _lang
 
 
@@ -64,5 +116,5 @@ def lang() -> str:
 
 
 def t(key: str, **kw: object) -> str:
-    s = _CATALOG.get(_lang, {}).get(key) or _CATALOG["en"].get(key) or key
+    s = _catalog(_lang).get(key) or _catalog("en").get(key) or key
     return s.format(**kw) if kw else s

@@ -3,6 +3,10 @@
 FROZEN shape (interfaces.md): App(collector, ops, input, renderer, caps), step(), state_dict().
 Owner: comp-ui. step() needs no terminal: tests and the IPC drive it with ScriptedInput and
 read App.screen, so every area can be checked headless, on any machine over ssh.
+
+The loop (run): each step waits in input.read() until a key, the mouse, a resize or the next
+collection is due, whichever comes first, so it never spins; a frame is drawn only when
+something changed (an event or a new snapshot).
 """
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ from py_htop.term.screen import Screen
 
 @dataclass(slots=True)
 class State:
-    sort: str = "cpu"            # a column key: cpu mem pid user time command
+    sort: str = "cpu"            # a column key (ui/columns.py): pid user pri ni virt res s cpu mem time command
     reverse: bool = True
     tree: bool = False
     filter: str = ""
@@ -33,6 +37,10 @@ class State:
     overlay: bool = False        # the debug overlay
     message: str = ""            # the last operation's result, shown in the footer
     quit: bool = False
+    mode: str = "list"           # list search filter sort signal user affinity help
+    menu: int = 0                # the highlighted entry of the open menu
+    folded: set[int] = field(default_factory=set)  # tree: pids whose children are hidden
+    follow: int | None = None    # F: this pid stays selected as the list moves, until a move
 
 
 class App:
@@ -46,19 +54,51 @@ class App:
         self.timings = Timings(collector=collector.name, caps=caps.name)
         self.snap: Snapshot | None = None
         self.visible: list = []      # the processes in the order drawn (view.py fills it)
+        self.layout: dict = {}       # where view.py drew things, for the mouse (view.py fills it)
+        self.menu_items: list = []   # the open menu's entries (keys.py fills it)
+        self.menu_targets: list[int] = []  # the pids a menu acts on, fixed when it opened
+        self.affinity: list[bool] = []
         self._next_collect = 0.0
+        self._dirty = False          # handle() was called (keys from the input or the IPC)
+        self._cpu_mark = (time.monotonic(), time.process_time())
 
     # -- one step: collect when due, handle events, draw, present --------------------------
-    def step(self, timeout: float = 0.0) -> None:
-        now = time.monotonic()
-        if now >= self._next_collect:
-            snap = self.collector.collect()
-            rates(self.snap, snap)
-            self.snap = snap
-            self.timings.collect_ms = snap.collect_ms
-            self._next_collect = now + self.interval
+    def step(self, timeout: float = 0.0) -> bool:
+        """One frame: wait at most `timeout` for input, collect if due, draw and present if
+        anything changed (always on the first frame). Returns whether a frame was drawn."""
+        changed = self.timings.frames == 0
+        if self.snap is None or time.monotonic() >= self._next_collect:
+            self._collect()
+            changed = True
+        else:
+            timeout = min(timeout, max(self._next_collect - time.monotonic(), 0.0))
         for ev in self.input.read(timeout):
             self.handle(ev)
+        changed = changed or self._dirty
+        if not changed and time.monotonic() >= self._next_collect:
+            self._collect()
+            changed = True
+        if changed:
+            self._dirty = False
+            self.draw()
+        return changed
+
+    def _collect(self) -> None:
+        snap = self.collector.collect()
+        rates(self.snap, snap)
+        self.snap = snap
+        self.timings.collect_ms = snap.collect_ms
+        self._next_collect = time.monotonic() + self.interval
+        self._own_cpu()
+
+    def _own_cpu(self) -> None:
+        wall, cpu = time.monotonic(), time.process_time()
+        w0, c0 = self._cpu_mark
+        if wall - w0 >= 1.0:
+            self.timings.own_cpu_pct = (cpu - c0) / (wall - w0) * 100.0
+            self._cpu_mark = (wall, cpu)
+
+    def draw(self) -> None:
         from py_htop.ui import view
         t0 = time.perf_counter()
         view.draw(self)
@@ -71,29 +111,52 @@ class App:
 
     def handle(self, ev: Key | Mouse | Resize) -> None:
         from py_htop.ui import keys
+        self._dirty = True
         if isinstance(ev, Resize):
             self.screen = Screen(ev.cols, ev.rows)
         else:
             keys.handle(self, ev)
 
     def report(self, results: list[Result]) -> None:
+        """Show why an operation did not happen, never silently: the first refusal's reason,
+        and how many of the targets were refused when there were several."""
         from py_htop.i18n import t
         bad = [r for r in results if not r.ok]
-        self.state.message = "" if not bad else t(bad[0].reason or "ops.failed", detail=bad[0].detail)
+        if not bad:
+            self.state.message = ""
+            return
+        msg = t(bad[0].reason or "ops.failed", detail=bad[0].detail)
+        if len(results) > 1:
+            msg += " " + t("ops.n_refused", n=len(bad), total=len(results))
+        self.state.message = msg
 
     def state_dict(self) -> dict:
         d = asdict(self.state)
         d["tagged"] = sorted(self.state.tagged)
-        d["selected_pid"] = self.visible[self.state.selected].pid if self.visible else None
+        d["folded"] = sorted(self.state.folded)
+        d["selected_pid"] = (self.visible[self.state.selected].pid
+                             if 0 <= self.state.selected < len(self.visible) else None)
         return d
 
-    def run(self) -> None:
-        """The real loop (comp-ui refines: wake on input or the next collection, never spin)."""
+    def run(self, server=None) -> None:
+        """The real loop: wake on input or the next collection, never spin. The renderer's
+        start()/stop() bracket it, so the terminal is restored on every exit path.
+
+        server: the debug IPC channel (ipc.serve(self)), polled every turn; while it serves,
+        a turn waits at most 0.1 s so a client's request is answered within that."""
         if self.renderer:
             self.renderer.start()
         try:
             while not self.state.quit:
-                self.step(timeout=min(self.interval, 0.05))
+                wait = max(self._next_collect - time.monotonic(), 0.0)
+                if server is not None:
+                    server.poll()
+                    if self.state.quit:            # q came through the channel
+                        break
+                    wait = min(wait, 0.1)
+                self.step(timeout=wait)
+            if server is not None:
+                server.poll()                      # the answer to the last request
         finally:
             if self.renderer:
                 self.renderer.stop()

@@ -33,7 +33,7 @@ def test_once_prints_a_listing(capsys):
 
 
 def test_screen_headless_with_fake(capsys):
-    assert main(["--screen", "100x30", "--fake"]) == 0
+    assert main(["--screen", "100x30", "--fake", "--lang", "en"]) == 0
     rows = capsys.readouterr().out.splitlines()
     assert len(rows) == 30
     assert any("PID" in r and "Command" in r for r in rows)
@@ -68,7 +68,7 @@ def test_app_keys_and_refusal():
     inp.push(Key("N"))                       # sort by PID, ascending
     app.step()
     assert app.visible[0].pid == 1
-    inp.push(*[Key("down")] * 6, Key("f9"))  # select PID 7, which FakeOps refuses
+    inp.push(*[Key("down")] * 6, Key("f9"), Key("enter"))  # PID 7, which FakeOps refuses: TERM
     app.step()
     assert app.state_dict()["selected_pid"] == 7
     assert ops.log[-1][:2] == ("send", 7)
