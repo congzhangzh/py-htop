@@ -39,5 +39,7 @@ jobs:
         run: uv run --no-sync pytest -q
         env:
           PYTHONWARNDEFAULTENCODING: "1"
-      - name: The collection spike, for the record
-        run: uv run --no-sync python spike/collect_bench.py --rounds 5
+      - name: The collection bench gate (lead over psutil, µs a process, the first collection)
+        run: |
+          uv run --no-sync python bench/collect_speed.py --rounds 10 --json > "$RUNNER_TEMP/collect.json"
+          uv run --no-sync python release/bench_gate.py "$RUNNER_TEMP/collect.json"
