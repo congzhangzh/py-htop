@@ -7,7 +7,10 @@ name: release
 #
 #   ci        ci.yml: the suite on each OS
 #   build     the sdist and the one pure-Python wheel, version <YYYYMMDD>.<N>
-#   smoke×OS  `uv tool install` of that wheel, then release/smoke.py
+#   smoke×6   `uv tool install` of that one wheel, then release/smoke.py, on each target:
+#             Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64 and ARM64
+#   bundle×6  release/bundle.py: that target's standalone Python 3.14, py-htop and psutil in
+#             one archive, unpacked elsewhere and smoke-tested with nothing else on PATH
 #   draft     a GitHub draft release with every file, notes from the commits since the last
 #   pypi      the wheel and the sdist to PyPI (Trusted Publishing, environment pypi)
 #
@@ -108,7 +111,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest, windows-11-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -134,15 +137,64 @@ jobs:
         env:
           PYTHONWARNDEFAULTENCODING: "1"
 
+  bundle:
+    needs: build
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: astral-sh/setup-uv@v6
+      - name: Build the bundle from the wheel
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: uv run --no-project --python 3.14 python release/bundle.py --wheels dist --version "$VERSION" --out bundles
+      - name: Unpack it elsewhere and smoke-test it there, with nothing else on PATH
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+        run: |
+          moved="$RUNNER_TEMP/moved"
+          mkdir -p "$moved"
+          py=$(uv python find 3.14)        # only to unpack and to drive smoke.py
+          f=$(ls bundles/py-htop-*)
+          case $f in
+            *.zip) "$py" -m zipfile -e "$f" "$moved" ;;
+            *) tar -xzf "$f" -C "$moved" ;;
+          esac
+          b=$(ls -d "$moved"/py-htop-*)
+          ls -l "$b"
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$py" release/smoke.py "$b/py-htop.exe"
+          else
+            PATH=/usr/bin:/bin "$py" release/smoke.py "$b/bin/py-htop"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.os }}
+          path: bundles/*
+
   draft:
-    needs: [build, smoke]
+    needs: [build, smoke, bundle]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist
           path: dist
+          merge-multiple: true   # the wheel, the sdist and the six bundles
       - name: A draft with every file
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -158,6 +210,26 @@ jobs:
             echo "$NEWS"
             echo
             echo "**Install** (needs [uv](https://docs.astral.sh/uv/)): \`uv tool install py-htop==$VERSION\`, which gives both commands, \`py-htop\` and the short \`pht\`. To try it without installing: \`uvx py-htop\`, or \`uvx --from py-htop pht\` (never \`uvx pht\`: that name on PyPI is another project)."
+            echo
+            echo "**Ready to use, nothing to install:** each archive holds its own Python 3.14, py-htop and psutil. Unpack it anywhere and run \`bin/py-htop\` or \`bin/pht\` (\`py-htop.exe\` or \`pht.exe\` on Windows)."
+            echo
+            echo "| System | Download |"
+            echo "|---|---|"
+            for b in py-htop-*.tar.gz py-htop-*.zip; do
+              [ -e "$b" ] || continue
+              case $b in
+                *linux-x86_64*) os="Linux x86_64" ;;
+                *linux-aarch64*) os="Linux aarch64" ;;
+                *macos-arm64*) os="macOS Apple Silicon" ;;
+                *macos-x86_64*) os="macOS Intel" ;;
+                *windows-x86_64*) os="Windows x86_64" ;;
+                *windows-arm64*) os="Windows ARM64" ;;
+                *) continue ;;   # the sdist is py-htop-<V>.tar.gz
+              esac
+              echo "| $os | [\`$b\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$b) |"
+            done
+            echo
+            echo "On macOS, a browser download is quarantined: \`xattr -dr com.apple.quarantine py-htop-*\` before the first start."
             echo
             echo "Published once, never replaced."
           } > ../notes.md
