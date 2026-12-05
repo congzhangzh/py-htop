@@ -101,14 +101,15 @@ def open(env: dict[str, str] | None = None, *, query: bool = True) -> Terminal: 
     backend.setup()
     replies: list[tuple[str, object]] = []
     leftover: list[Event] = []
+    rest = ""
     try:
         caps, enable_2027 = base, False
         if query and env.get("PY_HTOP_CAPS") not in ("plain", "modern") and env.get("PY_HTOP_NO_QUERY") != "1":
-            replies, leftover = _query(backend)
+            replies, leftover, rest = _query(backend)
             caps, enable_2027 = caps_from_replies(base, replies)
         text.set_grapheme_mode(caps.grapheme_width or caps.name in ("kitty", "wezterm", "windows-terminal"))
         renderer = DiffRenderer(backend.out, caps, enable_2027=enable_2027)
-        source = TermInput(backend, leftover)
+        source = TermInput(backend, leftover, rest)
     except BaseException:
         backend.restore()
         raise
@@ -118,7 +119,10 @@ def open(env: dict[str, str] | None = None, *, query: bool = True) -> Terminal: 
     return t
 
 
-def _query(backend) -> tuple[list[tuple[str, object]], list[Event]]:
+def _query(backend) -> tuple[list[tuple[str, object]], list[Event], str]:
+    """Ask, and wait for DA1 (or the timeout). Returns the replies, the keys typed meanwhile,
+    and the unparsed rest (half of a late reply): the input parser continues from it, so a
+    reply cut by the timeout is never taken for keys."""
     backend.out.write(QUERY.encode())
     backend.out.flush()
     p = VTParser()
@@ -133,18 +137,18 @@ def _query(backend) -> tuple[list[tuple[str, object]], list[Event]]:
             events += p.feed(data)
             if any(k == "da1" for k, _ in p.replies):
                 break
-    events += p.flush() if p.pending() else []
-    return p.replies, events
+    return p.replies, events, p.buf
 
 
 class TermInput:
     """The InputSource of a real terminal (either OS: the backend gives text and the size)."""
 
-    def __init__(self, backend, leftover: list[Event] | None = None):
+    def __init__(self, backend, leftover: list[Event] | None = None, rest: str = ""):
         self.b = backend
         self.parser = VTParser()
         self.queue: list[Event] = list(leftover or [])
-        self._pending_since = 0.0
+        self.queue += self.parser.feed(rest)
+        self._pending_since = time.monotonic()
         self._size = backend.size()
 
     def size(self) -> tuple[int, int]:

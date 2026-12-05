@@ -17,7 +17,7 @@ from py_htop.term.input import Key, Mouse, VTParser
 from py_htop.term.render import DiffRenderer, FullRenderer, _c256, sgr
 from py_htop.term.screen import PLAIN, WIDE_TAIL, Screen, Style
 from py_htop.term.text import cluster_width, fit, graphemes, width
-from py_htop.term.tty import caps_from_replies
+from py_htop.term.tty import TermInput, caps_from_replies
 from vtsim import VTSim
 
 FAMILY = "\U0001F468‍\U0001F469‍\U0001F467"
@@ -144,6 +144,35 @@ def test_caps_from_replies():
     assert c.name == "ghostty"
     c, on = caps_from_replies(MODERN, [("decrpm", (2026, 0)), ("da1", "1;2")])
     assert not c.sync_output and not c.kitty_keyboard and not on
+
+
+class FakeBackend:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def size(self):
+        return (80, 24)
+
+    def take_resize(self):
+        return False
+
+    def read_text(self, timeout):
+        if self.chunks:
+            return self.chunks.pop(0)
+        time.sleep(min(timeout, 0.01))
+        return ""
+
+
+def test_reply_cut_by_the_query_timeout_is_no_key():
+    inp = TermInput(FakeBackend(["62;22c", "x"]), rest="\x1b[?")
+    assert inp.read(0.2) == [Key("x")]
+    assert inp.parser.replies == [("da1", "62;22")]
+
+
+def test_ctrl_c_as_a_key_interrupts():
+    inp = TermInput(FakeBackend(["\x1b[99;5u"]))
+    with pytest.raises(KeyboardInterrupt):
+        inp.read(0.2)
 
 
 # -- the renderer --------------------------------------------------------------------------
