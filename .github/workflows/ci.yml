@@ -43,3 +43,7 @@ jobs:
         run: |
           uv run --no-sync python bench/collect_speed.py --rounds 10 --json > "$RUNNER_TEMP/collect.json"
           uv run --no-sync python release/bench_gate.py "$RUNNER_TEMP/collect.json"
+      - name: The render bench gate (the bytes exactly, the times relative to a full repaint)
+        run: |
+          uv run --no-sync python bench/render.py --json > "$RUNNER_TEMP/render.json"
+          uv run --no-sync python release/render_gate.py "$RUNNER_TEMP/render.json"
