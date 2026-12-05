@@ -149,6 +149,9 @@ class WinBackend:
         w = info.srWindow
         return w.Right - w.Left + 1, w.Bottom - w.Top + 1
 
+    def run_deferred(self) -> None:     # no signal handlers on Windows: nothing waits
+        pass
+
     def take_resize(self) -> bool:
         r, self._resize = self._resize, False
         if not r:                       # a resize can come without a record: compare

@@ -127,7 +127,8 @@ def selftest(out: str | None = None) -> int:
 
 def events(secs: float) -> int:
     """For a driver that plays the terminal: open, draw, print READY, then collect every event
-    until q, Ctrl+C or `secs`; after close, one line: EVENTS <json>."""
+    until q, Ctrl+C or `secs`, each also printed as it comes (EV <repr>); after close, one
+    line: EVENTS <json>."""
     before = _modes()
     evs: list[str] = []
     t = term.open()
@@ -140,7 +141,11 @@ def events(secs: float) -> int:
         end = time.monotonic() + secs
         while time.monotonic() < end:
             got = t.input.read(0.05)
-            evs += [repr(e) for e in got]
+            for e in got:                   # each as it comes: a driver waits on its line
+                evs.append(repr(e))
+                t.renderer.out.write(f"EV {e!r}\r\n".encode("utf-8"))   # the guarded stream
+            if got:
+                t.renderer.out.flush()
             if any(isinstance(e, Key) and e.key == "q" and not e.ctrl for e in got):
                 break
     except KeyboardInterrupt:
