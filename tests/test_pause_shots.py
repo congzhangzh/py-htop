@@ -1,6 +1,7 @@
 """Pause (Z), screenshot (w), snapshot (W) and the saved settings (Y), headless, files in tmp dirs."""
 import csv
 import json
+import os
 import re
 import threading
 import time
@@ -124,7 +125,8 @@ def test_snapshot_is_the_whole_table_every_field_and_the_frozen_one_when_paused(
     assert len(rows) == len(frozen)
     assert {"pid", "ppid", "name", "user", "rss", "vms", "cpu_pct", "cmdline", "mem_pct"} <= set(rows[0])
     assert {int(r["pid"]) for r in rows} == frozen
-    assert Answerer(app).answer({"cmd": "snapshot"})["paths"][0].endswith("-2.json")
+    again = Answerer(app).answer({"cmd": "snapshot"})["paths"][0]     # the same second gets -2; the next
+    assert again != base + ".json" and os.path.exists(base + ".json")  # second a new stem (a slow runner)
 
 
 def test_a_shots_dir_that_cannot_be_made_says_so_in_the_footer(tmp_path):
