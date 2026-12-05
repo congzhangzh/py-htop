@@ -209,7 +209,7 @@ jobs:
             echo
             echo "$NEWS"
             echo
-            echo "**Install** (needs [uv](https://docs.astral.sh/uv/)): \`uv tool install py-htop==$VERSION\`, which gives both commands, \`py-htop\` and the short \`pht\`. To try it without installing: \`uvx py-htop\`, or \`uvx --from py-htop pht\` (never \`uvx pht\`: that name on PyPI is another project)."
+            echo "**Install** (needs [uv](https://docs.astral.sh/uv/)): \`uv tool install py-htop==$VERSION\`, which gives both commands, \`py-htop\` and the short \`pht\`. To try it without installing: \`uvx py-htop\`, or \`uvx --from py-htop pht\` (\`pht\` alone is another project's name on PyPI)."
             echo
             echo "**Ready to use, nothing to install:** each archive holds its own Python 3.14, py-htop and psutil. Unpack it anywhere and run \`bin/py-htop\` or \`bin/pht\` (\`py-htop.exe\` or \`pht.exe\` on Windows)."
             echo
