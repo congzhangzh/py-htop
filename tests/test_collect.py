@@ -305,3 +305,116 @@ def test_network_counters_are_read_at_most_once_a_second_and_rated_by_read_time(
     assert snaps[1].system.net_rx_rate == 0.0            # nothing measured yet: the same read
     assert abs(snaps[3].system.net_rx_rate - 1000.0) < 1e-6   # 1200 bytes over the 1.2 s between reads
     assert abs(snaps[3].system.net_tx_rate - 10.0) < 1e-6
+
+
+# -- per-process I/O and the network interfaces (the I/O and Network tabs) ---------------------------
+def test_proc_net_dev_per_interface_keeps_loopback():
+    from py_htop.collect._net import make_nics, parse_proc_net_dev_pernic
+    d = parse_proc_net_dev_pernic(_NET_DEV)
+    assert d == {"lo": (5000, 5000), "eth0": (1000, 400), "wlan0": (2000, 600)}
+    assert parse_proc_net_dev_pernic(b"junk") is None
+    nics = make_nics(d, {"eth0": (["192.0.2.7", "fe80::1"], True, 1000)})
+    assert [n.name for n in nics] == ["eth0", "lo", "wlan0"]
+    e = nics[0]
+    assert (e.addrs, e.up, e.speed_mbps, e.rx, e.tx) == (["192.0.2.7", "fe80::1"], True, 1000, 1000, 400)
+    assert nics[2].addrs == [] and nics[2].up is None and nics[2].speed_mbps is None
+    assert make_nics(None, None) == [] and [n.name for n in make_nics(None, {"x": ([], True, None)})] == ["x"]
+
+
+def test_nic_rates_by_name_and_a_counter_going_down():
+    from py_htop.model import Nic
+    a = Snapshot([], SystemInfo(nics=[Nic("eth0", rx=1000, tx=100), Nic("wlan0", rx=50, tx=50)]), 10.0)
+    b = Snapshot([], SystemInfo(nics=[Nic("eth0", rx=3000, tx=50), Nic("new0", rx=9, tx=9)]), 12.0)
+    rates(a, b)
+    e, n = b.system.nics
+    assert (e.rx_rate, e.tx_rate) == (1000.0, 0.0)       # 2000 B in 2 s; tx fell: 0, never negative
+    assert (n.rx_rate, n.tx_rate) == (0.0, 0.0)          # no earlier reading: 0
+    # counters read once (same net_at): the rates of the last refresh stay
+    c = Snapshot([], SystemInfo(nics=[Nic("eth0", rx=3000, tx=50)], net_at=5.0), 13.0)
+    a2 = Snapshot([], SystemInfo(nics=[Nic("eth0", rx=1, tx=1, rx_rate=77.0)], net_at=5.0), 11.0)
+    rates(a2, c)
+    assert c.system.nics[0].rx_rate == 77.0
+
+
+def test_io_rates_per_process_and_unknown_stays_unknown():
+    a = Snapshot([Proc(1, 0, "x", start_time=5.0, io_read=1000, io_write=0),
+                  Proc(2, 0, "y", start_time=6.0, io_why="denied"),
+                  Proc(3, 0, "z", start_time=7.0, io_read=500, io_write=500)], SystemInfo(), 10.0)
+    b = Snapshot([Proc(1, 0, "x", start_time=5.0, io_read=5000, io_write=100),
+                  Proc(2, 0, "y", start_time=6.0, io_why="denied"),
+                  Proc(3, 0, "z", start_time=7.0, io_read=100, io_write=900),   # read counter fell
+                  Proc(4, 0, "n", start_time=8.0, io_read=1, io_write=1)], SystemInfo(), 12.0)
+    rates(a, b)
+    p = {q.pid: q for q in b.procs}
+    assert (p[1].io_read_rate, p[1].io_write_rate) == (2000.0, 50.0)
+    assert (p[2].io_read_rate, p[2].io_write_rate) == (None, None) and p[2].io_read is None
+    assert (p[3].io_read_rate, p[3].io_write_rate) == (0.0, 200.0)
+    assert p[4].io_read_rate is None                     # new: no earlier reading
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.pread")
+def test_linux_io_from_proc_pid_io(tmp_path, monkeypatch):
+    from py_htop.collect import linux
+    monkeypatch.setattr(linux, "available", lambda: True)
+    root = tmp_path / "proc"
+    root.mkdir()
+    (root / "stat").write_text("cpu  1 0 1 8 0 0 0 0 0 0\nbtime 1700000000\n", encoding="utf-8")
+    (root / "meminfo").write_text("MemTotal: 1000 kB\nMemAvailable: 400 kB\n", encoding="utf-8")
+    (root / "loadavg").write_text("0.5 0.4 0.3 1/100 42\n", encoding="utf-8")
+    (root / "uptime").write_text("1234.5 999.0\n", encoding="utf-8")
+    (root / "net").mkdir()
+    (root / "net" / "dev").write_bytes(_NET_DEV)
+
+    def proc(pid, start=500, io=None, mode=0o644, utime=1):
+        d = root / str(pid)
+        d.mkdir(exist_ok=True)
+        rest = ["S", 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, utime, 1, 0, 0, 20, 0, 1, 0, start, 4096, 25]
+        (d / "stat").write_bytes(f"{pid} (p{pid}) ".encode() + " ".join(map(str, rest)).encode() + b" 0\n")
+        (d / "status").write_bytes(b"Uid:\t1000\t1000\t1000\t1000\n")
+        (d / "cmdline").write_bytes(b"p\0")
+        if io is not None:
+            f = d / "io"
+            if f.exists():
+                f.chmod(0o644)
+            f.write_bytes(b"rchar: 99\nwchar: 98\nsyscr: 1\nsyscw: 2\nread_bytes: %d\nwrite_bytes: %d\n"
+                          b"cancelled_write_bytes: 7\n" % io)
+            f.chmod(mode)
+
+    proc(10, io=(4096, 8192))
+    proc(11)                                  # no io file: a kernel without I/O accounting
+    proc(12, io=(1, 2), mode=0)               # another user's: the open is refused
+    col = linux.LinuxCollector(extras_thread=False, budget_ms=1000.0, proc=str(root))
+    p = {q.pid: q for q in col.collect().procs}
+    assert (p[10].io_read, p[10].io_write, p[10].io_why) == (4096, 8192, "")   # not cancelled_write_bytes
+    assert (p[11].io_read, p[11].io_write, p[11].io_why) == (None, None, "n/a")
+    if os.geteuid() != 0:                     # root opens anything
+        assert (p[12].io_read, p[12].io_write, p[12].io_why) == (None, None, "denied")
+    proc(10, io=(5000, 8192), utime=2)        # it ran (its stat line changed): read again, from the held file
+    p = {q.pid: q for q in col.collect().procs}
+    assert (p[10].io_read, p[10].io_write) == (5000, 8192)
+    proc(10, io=(6000, 9000), utime=2)        # asleep (the same stat line): its I/O is read every 4th refresh
+    seen = [{q.pid: q for q in col.collect().procs}[10].io_read for _ in range(4)]
+    assert seen[-1] == 6000 and set(seen) <= {5000, 6000} and seen.count(6000) >= 1
+    assert 5000 in seen or seen[0] == 6000    # it may be this refresh's turn: either way it caught up
+    # the process ends and its pid returns as a new one (another start time): its own numbers
+    shutil.rmtree(root / "10")
+    assert 10 not in {q.pid for q in col.collect().procs}
+    proc(10, start=900, io=(7, 8))
+    p = {q.pid: q for q in col.collect().procs}
+    assert (p[10].io_read, p[10].io_write) == (7, 8)
+    assert col._iofds[b"10"][1][1] == 900     # the held file is the new process's
+    col.close()
+    assert not col._iofds
+
+
+def test_own_collector_gives_io_and_nics(own):
+    snap = own.collect()
+    own.extras.wait_idle(10.0)
+    snap = own.collect()
+    me = {p.pid: p for p in snap.procs}[os.getpid()]
+    if own.name == "macos" or me.io_read is None:
+        assert me.io_why in ("n/a", "denied")
+    else:
+        assert me.io_read >= 0 and me.io_write >= 0 and me.io_why == ""
+    assert snap.system.nics, "this machine has at least a loopback"
+    assert all(n.name and n.rx >= 0 and n.tx >= 0 for n in snap.system.nics)

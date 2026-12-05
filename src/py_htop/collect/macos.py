@@ -22,13 +22,17 @@ import sys
 import time
 
 from py_htop.collect._extras import Extras
-from py_htop.collect._net import psutil_totals_cached
+from py_htop.collect._net import listing_cached, make_nics, pernic_cached, psutil_totals_cached
 from py_htop.collect.gpu import Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 CTL_KERN, KERN_PROC, KERN_PROC_ALL, KERN_ARGMAX, KERN_PROCARGS2 = 1, 14, 0, 8, 49
 ENOMEM = 12
 PROC_PIDTASKINFO, TASKINFO_SIZE = 4, 96
+RUSAGE_INFO_V2, RUSAGE_V2_SIZE = 2, 160
+# struct rusage_info_v2: ri_diskio_bytesread at 144, ri_diskio_byteswritten at 152 (bytes that
+# went to storage; another user's process refuses it, as proc_pidinfo)
+_RUSAGE_IO = struct.Struct("<QQ")
 # struct kinfo_proc (64-bit, 648 bytes): p_starttime (tv_sec q, tv_usec i) at 0, p_stat at 36,
 # p_pid at 40, p_nice at 242, p_comm[17] at 243, kp_eproc.e_pcred.p_ruid at 392,
 # kp_eproc.e_ppid at 560
@@ -67,6 +71,9 @@ class MacCollector:
         self._pidinfo = libproc.proc_pidinfo
         self._pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p,
                                   ctypes.c_int]
+        self._rusage = libproc.proc_pid_rusage
+        self._rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        self._ru = ctypes.create_string_buffer(RUSAGE_V2_SIZE)
         tb = _TB()
         libc.mach_timebase_info(ctypes.byref(tb))
         self._tick = tb.numer / tb.denom / 1e9   # seconds per mach tick (Apple silicon: not 1 ns)
@@ -128,6 +135,7 @@ class MacCollector:
         raw = self._table()
         pidinfo, ti, tick, task = self._pidinfo, self._ti, self._tick, _TASK.unpack_from
         extras = self.extras
+        rusage, ru, rd_io = self._rusage, self._ru, _RUSAGE_IO.unpack_from
         deadline = extras.deadline()
         procs: list[Proc] = []
         keys = []
@@ -151,6 +159,10 @@ class MacCollector:
                      user=self._user(ruid), state=state, nice=nice, priority=prio,
                      threads=thr, rss=rss, vms=vsz, cpu_time=(ut + st) * tick,
                      start_time=start_s + start_us / 1e6, denied=denied)
+            if denied or rusage(pid, RUSAGE_INFO_V2, ru):
+                p.io_why = "denied"
+            else:
+                p.io_read, p.io_write = rd_io(ru, 144)
             ex = extras.get(pid, key, None, deadline)
             if ex is not None:
                 p.cmdline = ex[1]
@@ -200,10 +212,11 @@ class MacCollector:
         except OSError:
             load = None
         net, net_at = psutil_totals_cached()
+        nics = make_nics(pernic_cached(), listing_cached())
         return SystemInfo(cpu_pct=pct, mem_total=self._mem_total, mem_used=used,
                           swap_total=sw_total, swap_used=sw_used, load=load,
                           uptime=time.time() - self._boot, net_rx=net[0] if net else 0,
-                          net_tx=net[1] if net else 0, net_ok=net is not None, net_at=net_at)
+                          net_tx=net[1] if net else 0, net_ok=net is not None, net_at=net_at, nics=nics)
 
     # -- the extras, off the refresh -------------------------------------------------------
     def _lookup(self, pid: int, key, hint) -> tuple[str, str]:
