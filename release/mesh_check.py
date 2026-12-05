@@ -7,7 +7,9 @@ Usage: release/mesh_check.py [py-htop command...]   (default: py-htop from PATH)
   e.g. `python -m py_htop`, `.venv/bin/py-htop`, `bundle/bin/py-htop`, `py-htop.exe`; the
   py-htop-ctl beside it (or `-m py_htop.ctl`) runs the server (`py-htop-ctl headless`) and
   every check.
-Checks: the screen has the header and >= 10 process rows; P / M / N re-sort (the state says
+Checks: the collector sees every logical CPU (os.cpu_count() here) and the screen has a meter
+for each (labelled bars `17[`, or the compact rows `0-63[`); the screen has the header and
+>= 10 process rows; P / M / N re-sort (the state says
 so, and N's rows go up by PID); a tagged row survives a refresh; F9 on a child this script
 started ends it; F9 on a process it may not touch (PID 1 on POSIX, not run as root; the
 System process, PID 4, on Windows) puts the reason in the footer and the app goes on;
@@ -21,6 +23,7 @@ Output: one JSON line of results. Exit 0 = every check passed, 1 = not.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,8 +63,22 @@ def ctl_command(argv: list[str]) -> list[str]:
     return [ctl]
 
 
-CTL = ctl_command(sys.argv[1:])
+CTL: list[str] = []                                  # set by main(): importable for tests
 SERVER_PID = 0
+_RANGE = re.compile(r"(?<![\d.\-])(\d+)-(\d+)\[")
+_ONE = re.compile(r"(?<![\d.\-])(\d+)\[")
+
+
+def meter_cores(rows: list[str]) -> list[int]:
+    """The core numbers the CPU meters show, above the process header: `17[` is one core,
+    `0-63[` (the compact form) cores 0 to 63. Sorted, repeats kept (so a double shows)."""
+    head = next((i for i, r in enumerate(rows) if "PID" in r and "Command" in r), len(rows))
+    cores: list[int] = []
+    for r in rows[:head]:
+        for a, b in _RANGE.findall(r):
+            cores.extend(range(int(a), int(b) + 1))
+        cores.extend(int(n) for n in _ONE.findall(_RANGE.sub("", r)))
+    return sorted(cores)
 
 
 def ctl(*args: str, timeout: float = 60) -> tuple[int, str, str]:
@@ -127,7 +144,8 @@ def f9_enter(pid: int) -> str:
 
 
 def main() -> int:
-    global SERVER_PID
+    global SERVER_PID, CTL
+    CTL = ctl_command(sys.argv[1:])
     base_py = getattr(sys, "_base_executable", None) or sys.executable  # not a venv launcher
     child = subprocess.Popen([base_py, "-c", "import time\nwhile True: time.sleep(0.5)"])
     server = subprocess.Popen([*CTL, "headless", "120x40", "--lang", "en", "--seconds", "300"],
@@ -156,6 +174,7 @@ def main() -> int:
             hello = ctl_json("hello")
         check("first frame", hello.get("frames", 0) >= 1,
               f"{time.monotonic() - t_up:.1f} s after the channel opened", fatal=True)
+        version = ctl_json("hello").get("version") or ""   # known once the first frame is drawn
 
         # -- wait for the child to be in the list (the first collections) ---------------------
         end, err = time.monotonic() + 30, ""
@@ -165,6 +184,14 @@ def main() -> int:
                 break
             time.sleep(0.3)
         check("child listed", not err, err or f"pid {child.pid}", fatal=True)
+
+        # -- every CPU: the collector sees them, the screen has a meter for each ---------------
+        n = os.cpu_count() or 0
+        cpus = ctl_json("hello").get("cpus")
+        cores = meter_cores(screen())
+        check("cpu meters", n > 0 and cpus == n and cores == list(range(n)),
+              f"os.cpu_count() {n}; the collector {cpus}; the screen's meters {len(cores)}: "
+              f"{cores[:3]}...{cores[-3:]}")
 
         # -- the screen --------------------------------------------------------------------
         rows = screen()
