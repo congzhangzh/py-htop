@@ -290,7 +290,7 @@ def test_network_counters_are_read_at_most_once_a_second_and_rated_by_read_time(
     _net._last = None
     try:
         got = [_net.psutil_totals_cached(read, lambda: clock[0])]
-        for step in (0.4, 0.4, 0.4):                       # 100.4 (cached), 100.8 (cached), 101.2 (read)
+        for step in (0.15, 0.15, 0.9):                      # 100.15 (cached), 100.3 (cached), 101.2 (read)
             clock[0] += step
             got.append(_net.psutil_totals_cached(read, lambda: clock[0]))
     finally:
@@ -299,7 +299,7 @@ def test_network_counters_are_read_at_most_once_a_second_and_rated_by_read_time(
     snaps = []
     for i, ((rx, tx), at) in enumerate(got):
         s = SystemInfo(net_rx=rx, net_tx=tx, net_ok=True, net_at=at)
-        snaps.append(Snapshot(procs=[], system=s, taken=100.0 + 0.4 * i))
+        snaps.append(Snapshot(procs=[], system=s, taken=100.0 + (0.15, 0.3, 1.2)[i - 1] if i else 100.0))
     for a, b in zip(snaps, snaps[1:]):
         rates(a, b)
     assert snaps[1].system.net_rx_rate == 0.0            # nothing measured yet: the same read
