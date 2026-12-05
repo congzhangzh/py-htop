@@ -29,6 +29,9 @@ every area at once. Each area's tests run headless (no terminal) on every OS.
   returns the bytes written. `Caps` names what may be used: 24-bit colour, synchronized output (2026),
   SGR mouse (1006), kitty keyboard, grapheme width (2027), OSC 8; a terminal without them gets a
   plainer screen, never a broken one. Input is `Key`, `Mouse`, `Resize`; `ScriptedInput` for tests and IPC.
+  `term.open() -> Terminal(.input, .renderer, .caps, .close())` (also a tuple and a context manager) opens the
+  real terminal; the App owns `renderer.start()/stop()` (both idempotent); Ctrl+C arrives as `KeyboardInterrupt`,
+  which `main()` catches. `python -m py_htop.term` is the by-hand check on a real terminal.
 - **i18n**: `t(key, **kw)`, `set_lang()`, `detect()`; English is the source, a missing key falls back.
 - **debug**: `Timings` (collect, draw, present ms; bytes; frames; own CPU; collector; caps). The IPC
   protocol is in `debug.py`'s docstring: JSON lines, `screen`, `state`, `timings`, `keys`.
