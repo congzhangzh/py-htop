@@ -29,7 +29,8 @@ from py_htop.term.input import Event, Key, Resize, VTParser
 from py_htop.term.render import DiffRenderer
 
 ESC_TIMEOUT = 0.03     # a lone Esc: no more bytes within this, it was the Esc key
-QUERY_TIMEOUT = 0.25   # the caps query: most terminals answer in a few ms, ssh adds its RTT
+QUERY_TIMEOUT = 1.0    # the caps query: a local terminal answers in ~1 ms, over ssh one RTT (the
+                       # mesh: 210-285 ms); DA1 ends the wait, so only a mute terminal waits it all
 QUERY = "\x1b[?2026$p\x1b[?2027$p\x1b[?u\x1b[>q\x1b[c"
 
 

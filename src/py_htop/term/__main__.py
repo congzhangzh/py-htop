@@ -25,7 +25,9 @@ def _modes() -> object:
     if os.name == "nt":
         return None
     import termios
-    return termios.tcgetattr(sys.stdin.fileno())
+    a = termios.tcgetattr(sys.stdin.fileno())
+    a[3] &= ~getattr(termios, "PENDIN", 0)   # macOS sets it itself on the way back to canonical
+    return a
 
 
 def draw(scr: Screen, t, log: list[str], frames: list[int]) -> None:
