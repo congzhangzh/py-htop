@@ -2,7 +2,7 @@
 
 By hand: shows what the terminal answered, the caps, and every key and mouse event as the app
 will see it, on a screen drawn by the diff renderer (bytes per frame shown). q quits, Ctrl+C
-too. --selftest: open, draw three frames (full, one cell changed, nothing changed), close,
+too. --events N: report every event for N seconds (a driver plays the terminal). --selftest: open, draw three frames (full, one cell changed, nothing changed), close,
 then print one JSON line: the caps, the replies, the bytes per frame, and whether the terminal
 modes came back as they were (POSIX). The mesh checks run it under a pty.
 """
@@ -97,5 +97,37 @@ def selftest() -> int:
     return 0
 
 
+def events(secs: float) -> int:
+    """For a driver that plays the terminal: open, draw, print READY, then collect every event
+    until q, Ctrl+C or `secs`; after close, one line: EVENTS <json>."""
+    before = _modes()
+    evs: list[str] = []
+    t = term.open()
+    try:
+        t.renderer.start()
+        t.renderer.present(Screen(*t.input.size()))
+        sys.stdout.buffer.write(b"READY\r\n")
+        sys.stdout.buffer.flush()
+        t.renderer.invalidate()
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            got = t.input.read(0.05)
+            evs += [repr(e) for e in got]
+            if any(isinstance(e, Key) and e.key == "q" and not e.ctrl for e in got):
+                break
+    except KeyboardInterrupt:
+        evs.append("KeyboardInterrupt")
+    finally:
+        t.close()
+    res = {"events": evs, "caps": repr(t.caps), "modes_restored": None if before is None else _modes() == before}
+    print("EVENTS " + json.dumps(res, ensure_ascii=False), flush=True)
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(selftest() if "--selftest" in sys.argv[1:] else interactive())
+    a = sys.argv[1:]
+    if "--selftest" in a:
+        sys.exit(selftest())
+    if "--events" in a:
+        sys.exit(events(float(a[a.index("--events") + 1]) if len(a) > a.index("--events") + 1 else 8.0))
+    sys.exit(interactive())

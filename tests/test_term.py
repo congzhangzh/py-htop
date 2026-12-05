@@ -275,28 +275,6 @@ def test_selftest_under_pty(answer):
     assert b"\x1b[?1049l" in got and got.rindex(b"\x1b[?1049l") > got.rindex(b"\x1b[?1049h")
 
 
-CHILD = r"""
-import json, sys, time
-from py_htop import term
-from py_htop.term.screen import Screen
-t = term.open(query=False)
-evs = []
-try:
-    t.renderer.start()
-    t.renderer.present(Screen(*t.input.size()))
-    end = time.monotonic() + 8
-    sys.stdout.buffer.write(b"READY\r\n"); sys.stdout.buffer.flush()
-    while time.monotonic() < end:
-        for e in t.input.read(0.05):
-            evs.append(repr(e))
-except KeyboardInterrupt:
-    evs.append("KeyboardInterrupt")
-finally:
-    t.close()
-print("EVENTS " + json.dumps(evs))
-"""
-
-
 @pytest.mark.skipif(os.name == "nt", reason="pty: POSIX only; Windows is checked on the mesh")
 def test_input_under_pty():
     """Keys, a lone Esc after its timeout, SIGWINCH as Resize, Ctrl+Z (suspend and back:
@@ -313,7 +291,8 @@ def test_input_under_pty():
     pid, fd = pty.fork()
     if pid == 0:
         winsize(0, 24, 80)
-        os.execvp(sys.executable, [sys.executable, "-c", CHILD])
+        env = dict(os.environ, PY_HTOP_NO_QUERY="1")
+        os.execvpe(sys.executable, [sys.executable, "-m", "py_htop.term", "--events", "8"], env)
     got = b""
 
     def pump(until: bytes = b"", secs: float = 0.3):
@@ -329,7 +308,7 @@ def test_input_under_pty():
                 except OSError:
                     return
     pump(b"READY")
-    os.write(fd, b"\x1b[Aq")
+    os.write(fd, b"\x1b[Ax")
     pump()
     os.write(fd, b"\x1b")                 # alone: the Esc key after ~30 ms
     pump()
@@ -345,9 +324,11 @@ def test_input_under_pty():
     pump(b"EVENTS")
     pump()
     os.waitpid(pid, 0)
-    evs = json.loads(re.search(rb"EVENTS (\[.*\])", got).group(1))
+    res = json.loads(re.search(rb"EVENTS (\{.*\})", got).group(1))
+    evs = res["events"]
+    assert res["modes_restored"] is True
     assert evs == ["Key(key='up', ctrl=False, alt=False, shift=False)",
-                   "Key(key='q', ctrl=False, alt=False, shift=False)",
+                   "Key(key='x', ctrl=False, alt=False, shift=False)",
                    "Key(key='esc', ctrl=False, alt=False, shift=False)",
                    "Resize(cols=100, rows=30)",
                    "Mouse(x=2, y=3, kind='wheel_up', button=0)",
