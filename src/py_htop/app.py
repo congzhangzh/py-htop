@@ -41,6 +41,7 @@ class State:
     menu: int = 0                # the highlighted entry of the open menu
     folded: set[int] = field(default_factory=set)  # tree: pids whose children are hidden
     follow: int | None = None    # F: this pid stays selected as the list moves, until a move
+    hscroll: int = 0             # cells the list and its header are scrolled left (htop's scrollH)
 
 
 class App:

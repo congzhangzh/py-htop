@@ -6,6 +6,7 @@ nothing fails silently.
 """
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from py_htop.i18n import t
@@ -17,7 +18,13 @@ if TYPE_CHECKING:
     from py_htop.app import App
 
 MENUS = ("sort", "signal", "user", "affinity")
-_CTRL_KEYS = {"n", "p"}        # the Ctrl keys we bind (Emacs down/up, as htop); others are ignored
+_CTRL_KEYS = {"n", "p", "b", "f", "a", "e"}   # the Ctrl keys we bind (Emacs keys, as htop);
+                                              # others are ignored
+
+
+def hscroll_step() -> int:
+    """htop's CRT_scrollHAmount: 20 cells on the Linux console (TERM=linux), else 5."""
+    return 20 if os.environ.get("TERM") == "linux" else 5
 
 
 def handle(app: "App", ev: Key | Mouse) -> None:
@@ -162,6 +169,17 @@ def _list(app: "App", ev: Key) -> None:
         _move(app, st.selected + 1)
     elif k == "up" or (k == "p" and ev.ctrl):
         _move(app, st.selected - 1)
+    elif k == "left" or (k == "b" and ev.ctrl):        # htop: scroll sideways, the whole row
+        st.hscroll = max(st.hscroll - hscroll_step(), 0)
+    elif k == "right" or (k == "f" and ev.ctrl):       # htop: no right end (past it, blank)
+        st.hscroll += hscroll_step()
+    elif (k == "a" and ev.ctrl) or k == "^":
+        st.hscroll = 0
+    elif (k == "e" and ev.ctrl) or k == "$":           # the selected row's end at the right edge
+        from py_htop.ui.view import selected_cells
+        st.hscroll = max(selected_cells(app) - app.screen.cols, 0)
+    elif ev.ctrl:
+        pass                                           # n p above; never read as a letter
     elif k == "pgdn":
         _move(app, st.selected + _page(app))
     elif k == "pgup":

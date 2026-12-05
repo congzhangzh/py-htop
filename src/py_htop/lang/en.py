@@ -39,6 +39,7 @@ CATALOG = {
     # the help (F1)
     "help.title": "py-htop: keys and mouse", "help.close": "Press any key to go back",
     "help.move": "move the selection", "help.tag": "tag or untag a process (then move down)",
+    "help.hscroll": "scroll the list sideways; back to the start; to the selected row's end",
     "help.untag": "untag all", "help.search": "search by name or command line (F3 again: next)",
     "help.filter": "show only processes that match", "help.tree": "tree view",
     "help.fold": "tree: fold, unfold the selected branch; fold or unfold all",

@@ -31,6 +31,7 @@ CATALOG = {
     "win.end": "Terminer", "win.end_tree": "Terminer l'arbre",
     "help.title": "py-htop : touches et souris", "help.close": "Appuyez sur une touche pour revenir",
     "help.move": "déplacer la sélection", "help.tag": "marquer ou démarquer un processus (puis descendre)",
+    "help.hscroll": "faire défiler la liste à gauche ou à droite ; revenir au début ; aller à la fin de la ligne choisie",
     "help.untag": "tout démarquer",
     "help.search": "chercher par nom ou ligne de commande (F3 encore : suivant)",
     "help.filter": "n'afficher que les processus qui correspondent", "help.tree": "vue en arbre",

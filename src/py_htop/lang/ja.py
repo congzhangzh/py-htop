@@ -28,6 +28,7 @@ CATALOG = {
     "win.end": "終了", "win.end_tree": "ツリーごと終了",
     "help.title": "py-htop：キーとマウス", "help.close": "何かキーを押すと戻ります",
     "help.move": "選択を移動", "help.tag": "プロセスにタグを付ける／外す（その後下へ）",
+    "help.hscroll": "一覧を左右にスクロール、行頭へ戻る、選択行の末尾へ",
     "help.untag": "すべてのタグを外す", "help.search": "名前かコマンドラインで検索（もう一度 F3：次）",
     "help.filter": "一致するプロセスだけを表示", "help.tree": "ツリー表示",
     "help.fold": "ツリー：選んだ枝を畳む・開く；すべて畳む・開く",
