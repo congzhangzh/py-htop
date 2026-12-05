@@ -12,7 +12,8 @@ plainer screen, never a broken one.
 
 (Recorded in a container with a made-up workload: see [The demos](#the-demos).)
 
-Not released yet. Once it is on PyPI:
+On PyPI as `py-htop` (each release also has an all-in-one bundle per platform on its GitHub
+release page, with Python inside):
 
 ```
 uvx py-htop                  # try it without installing
