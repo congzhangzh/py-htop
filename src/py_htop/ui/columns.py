@@ -170,9 +170,12 @@ def os_pid_digits() -> int:
     return _os_pid_digits
 
 
-def pid_width(procs: list[Proc]) -> int:
-    """The PID column's cells: the OS's widest pid, or a wider one it has handed out."""
+def pid_width(procs: list[Proc], threads: bool = False) -> int:
+    """The PID column's cells: the OS's widest pid, or a wider one it has handed out. With the
+    threads shown (H) their ids count too: a macOS thread id has ten digits."""
     widest = max((p.pid for p in procs), default=0)
+    if threads:
+        widest = max([widest] + [t.tid for p in procs for t in p.thread_list or ()])
     return max(5, os_pid_digits(), len(str(widest)))
 
 

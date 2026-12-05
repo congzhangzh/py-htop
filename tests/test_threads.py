@@ -337,3 +337,18 @@ def test_h_pressed_twice_leaves_the_list_as_it_was():
     assert not app.state.threads and len(app.visible) == len(app.snap.procs)
     assert not any(isinstance(r, listing.ThreadRow) for r in app.visible)
     assert i18n.t("foot.thread_proc", pid=3) not in text(app)
+
+
+def test_the_pid_column_widens_for_a_long_thread_id_and_never_cuts_it():
+    from py_htop.ui.columns import pid_width
+    p = Proc(5, 1, "x", threads=2, thread_list=[Thread(8519606944, "S", 0.0), Thread(7, "S", 0.0)])
+    assert pid_width([p]) == 7 and pid_width([p], threads=True) == 10
+    app, inp = make()
+    for q in app.snap.procs:
+        if q.thread_list:
+            q.thread_list[0].tid = 8519606944
+    press(app, inp, "H")                       # the next collection brings its own (short) ids
+    app.snap.procs[2].thread_list = [Thread(8519606944, "S", 0.0, 20, "t")]
+    app.state.paused = True
+    press(app, inp, "N")
+    assert app.pid_cells >= 10 and "8519606944" in text(app)

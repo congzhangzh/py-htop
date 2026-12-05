@@ -705,7 +705,7 @@ def draw(app: "App") -> None:
         _help(app)
         return
     y = _header(app)
-    app.pid_cells = pid_width(snap.procs if snap else [])
+    app.pid_cells = pid_width(snap.procs if snap else [], st.threads and st.tab == "processes")
     if snap is not None and s.rows >= 8:
         _tabbar(app, y)
         y += 1
