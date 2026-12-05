@@ -73,7 +73,25 @@ def interactive() -> int:
             t.renderer.stop()
 
 
+def _since_start_ms() -> float | None:
+    """Milliseconds since this process was created. Linux: /proc/uptime minus the start time
+    in /proc/self/stat (10 ms steps; psutil's create_time() adds a btime rounded to the
+    second, up to 1 s off). Elsewhere psutil, whose clock there is precise."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/uptime", encoding="utf-8") as f:
+                up = float(f.read().split()[0])
+            with open("/proc/self/stat", encoding="utf-8") as f:
+                start = int(f.read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+            return round((up - start) * 1000, 1)
+        import psutil
+        return round((time.time() - psutil.Process().create_time()) * 1000, 1)
+    except Exception:
+        return None
+
+
 def selftest() -> int:
+    at_main = _since_start_ms()
     before = _modes()
     t0 = time.perf_counter()
     t = term.open()
@@ -86,11 +104,15 @@ def selftest() -> int:
         frames = []
         draw(scr, t, [], [])
         frames.append(t.renderer.present(scr))
+        first_frame_ms = (time.perf_counter() - t0) * 1000
+        at_frame = _since_start_ms()
         scr.put(0, rows - 1, "x")
         frames.append(t.renderer.present(scr))
         frames.append(t.renderer.present(scr))
         res = {"caps": t.caps.__repr__(), "replies": [[k, str(v)] for k, v in t.replies],
                "size": [cols, rows], "frames_bytes": frames, "open_ms": round(open_ms, 1),
+               "first_frame_ms": round(first_frame_ms, 1),
+               "process_start_to_main_ms": at_main, "process_start_to_frame_ms": at_frame,
                "grapheme_mode": grapheme_mode()}
     finally:
         t.close()
