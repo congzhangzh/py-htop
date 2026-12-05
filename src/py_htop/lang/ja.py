@@ -50,4 +50,13 @@ CATALOG = {
     "msg.save_failed": "保存できません：{detail}",
     "msg.settings_saved": "この表示を既定として保存しました：{path}",
     "msg.settings_bad": "使われなかった設定：{keys}",
+    "tab.processes": "プロセス", "tab.io": "I/O", "tab.network": "ネットワーク",
+    "col.rrate": "READ/s", "col.wrate": "WRITE/s", "col.rtotal": "READ", "col.wtotal": "WRITE",
+    "col.nic": "名前", "col.addr": "アドレス", "col.link": "状態", "col.rxs": "RX/s",
+    "col.txs": "TX/s", "col.rx": "RX", "col.tx": "TX", "col.speed": "速度",
+    "foot.io_denied": "他のユーザーのプロセス：root 権限が必要",
+    "foot.io_na": "このOSでは取得できません",
+    "msg.not_here": "ネットワークタブでは使えません：Tab でプロセス一覧へ戻る",
+    "net.none": "ネットワークインターフェースがありません",
+    "help.tabs": "タブを切り替え：プロセス、I/O、ネットワーク（名前のクリックでも可）",
 }

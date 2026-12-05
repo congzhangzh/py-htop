@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from py_htop.i18n import t
 from py_htop.term.input import Key, Mouse
 from py_htop.ui import listing
-from py_htop.ui.columns import BY_KEY, COLUMNS
+from py_htop.ui.columns import ALL_BY_KEY, COLUMNS, IO_COLUMNS
 
 if TYPE_CHECKING:
     from py_htop.app import App
@@ -60,6 +60,10 @@ def _targets(app: "App") -> list[int]:
 
 def _move(app: "App", to: int) -> None:
     st = app.state
+    if st.tab == "network":
+        n = len(app.snap.system.nics) if app.snap else 0
+        st.net_selected = max(0, min(to, n - 1))
+        return
     st.selected = max(0, min(to, len(app.visible) - 1))
     st.follow = None                      # moving ends F's follow, as htop
 
@@ -76,19 +80,41 @@ def _printable(ev: Key) -> str:
     return ev.key if len(ev.key) == 1 and ev.key.isprintable() else ""
 
 
+TAB_ORDER = ("processes", "io", "network")
+# keys that act on the process list: ignored on the Network tab, with a note in the footer
+_PROCESS_KEYS = {"space", "U", "f3", "/", "f4", "\\", "f5", "t", "F", "-", "+", "=", "*", "f6",
+                 "<", ">", ".", "P", "M", "T", "N", "I", "u", "f7", "]", "f8", "[", "f9", "k", "a"}
+
+
+def _go_tab(app: "App", tab: str) -> None:
+    st = app.state
+    if tab != st.tab:
+        st.tab = tab
+        st.follow = None
+        st.hscroll = 0
+
+
+def _sort_names(st) -> tuple[str, str]:
+    """The State fields holding the current list tab's sort column and direction."""
+    return ("io_sort", "io_reverse") if st.tab == "io" else ("sort", "reverse")
+
+
 def _set_sort(app: "App", key: str, toggle: bool = False) -> None:
     st = app.state
-    if toggle and st.sort == key:
-        st.reverse = not st.reverse
+    sk, rv = _sort_names(st)
+    if toggle and getattr(st, sk) == key:
+        setattr(st, rv, not getattr(st, rv))
     else:
-        st.sort, st.reverse = key, BY_KEY[key].numeric
+        setattr(st, sk, key)
+        setattr(st, rv, ALL_BY_KEY[key].numeric)
 
 
 def _open_menu(app: "App", mode: str) -> None:
     st = app.state
     if mode == "sort":
-        app.menu_items = [c.key for c in COLUMNS]
-        st.menu = app.menu_items.index(st.sort) if st.sort in app.menu_items else 0
+        app.menu_items = [c.key for c in (IO_COLUMNS if st.tab == "io" else COLUMNS)]
+        cur = getattr(st, _sort_names(st)[0])
+        st.menu = app.menu_items.index(cur) if cur in app.menu_items else 0
     elif mode == "signal":
         if not _targets(app):
             return
@@ -180,12 +206,18 @@ def _save_settings(app: "App") -> None:
 # -- modes -----------------------------------------------------------------------------------
 def _list(app: "App", ev: Key) -> None:
     st, k = app.state, ev.key
-    if k in ("q", "f10") and not ev.ctrl:
+    net = st.tab == "network"
+    here = st.net_selected if net else st.selected
+    if k == "tab":
+        _go_tab(app, TAB_ORDER[(TAB_ORDER.index(st.tab) + (-1 if ev.shift else 1)) % 3])
+    elif net and not ev.ctrl and k in _PROCESS_KEYS:
+        st.message = t("msg.not_here")
+    elif k in ("q", "f10") and not ev.ctrl:
         st.quit = True
     elif k == "down" or (k == "n" and ev.ctrl):
-        _move(app, st.selected + 1)
+        _move(app, here + 1)
     elif k == "up" or (k == "p" and ev.ctrl):
-        _move(app, st.selected - 1)
+        _move(app, here - 1)
     elif k == "left" or (k == "b" and ev.ctrl):        # htop: scroll sideways, the whole row
         st.hscroll = max(st.hscroll - hscroll_step(), 0)
     elif k == "right" or (k == "f" and ev.ctrl):       # htop: no right end (past it, blank)
@@ -198,13 +230,13 @@ def _list(app: "App", ev: Key) -> None:
     elif ev.ctrl:
         pass                                           # n p above; never read as a letter
     elif k == "pgdn":
-        _move(app, st.selected + _page(app))
+        _move(app, here + _page(app))
     elif k == "pgup":
-        _move(app, st.selected - _page(app))
+        _move(app, here - _page(app))
     elif k == "home":
         _move(app, 0)
     elif k == "end":
-        _move(app, len(app.visible) - 1)
+        _move(app, (len(app.snap.system.nics) if net and app.snap else len(app.visible)) - 1)
     elif k == "space":
         sel = _sel(app)
         if sel:
@@ -226,10 +258,15 @@ def _list(app: "App", ev: Key) -> None:
     elif k in ("f6", "<", ">", "."):
         _open_menu(app, "sort")
     elif k in ("P", "M", "T", "N"):
-        st.sort = {"P": "cpu", "M": "mem", "T": "time", "N": "pid"}[k]
-        st.reverse = k != "N"
+        if st.tab == "io" and k != "N":
+            st.message = t("msg.not_here")       # CPU%, MEM% and TIME+ are not on this tab
+        else:
+            _set_sort(app, {"P": "cpu", "M": "mem", "T": "time", "N": "pid"}[k])
+            if k == "N":
+                setattr(st, _sort_names(st)[1], False)
     elif k == "I":
-        st.reverse = not st.reverse
+        rv = _sort_names(st)[1]
+        setattr(st, rv, not getattr(st, rv))
     elif k == "u":
         _open_menu(app, "user")
     elif k in ("f7", "]"):
@@ -349,7 +386,7 @@ def _mouse(app: "App", ev: Mouse) -> None:
         if st.mode in MENUS:
             st.menu = max(0, min(st.menu + step, len(app.menu_items) - 1))
         else:
-            _move(app, st.selected + step)
+            _move(app, (st.net_selected if st.tab == "network" else st.selected) + step)
         return
     if ev.kind != "press" or ev.button != 0:
         return
@@ -358,6 +395,11 @@ def _mouse(app: "App", ev: Mouse) -> None:
         if ev.y == app.screen.rows - 1 and x0 <= ev.x < x1:
             handle(app, Key(send))
             return
+    if ev.y == lay.get("tab_y") and st.mode not in MENUS:      # a tab's label
+        for x0, x1, tab in lay.get("tabs", []):
+            if x0 <= ev.x < x1:
+                _go_tab(app, tab)
+                return
     if st.mode in MENUS and "menu" in lay:
         mx, my, mw, first = lay["menu"]
         if mx <= ev.x < mx + mw:
@@ -378,6 +420,11 @@ def _mouse(app: "App", ev: Mouse) -> None:
         return
     y0, rows = lay.get("list_y"), lay.get("list_rows", 0)
     if y0 is not None and y0 <= ev.y < y0 + rows:
+        if st.tab == "network":
+            i = st.net_top + ev.y - y0
+            if i < (len(app.snap.system.nics) if app.snap else 0):
+                _move(app, i)
+            return
         i = st.top + ev.y - y0
         if i < len(app.visible):
             _move(app, i)

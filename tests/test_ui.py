@@ -459,7 +459,7 @@ def test_meters_fit_any_core_count_and_size(cores, size):
     rows = app.screen.text()
     assert all(width(r) == size[0] for r in rows)
     assert app.layout["head_y"] <= size[1] // 2 + 2                # the list keeps its room
-    assert app.layout["list_rows"] >= 3 and rows[-1].startswith("F1")
+    assert app.layout["list_rows"] >= 2 and rows[-1].startswith("F1")   # the tab bar takes a row
     meters = "\n".join(rows[:app.layout["head_y"]])
     assert "Mem[" in meters and "Uptime" in meters
     for line in rows[:app.layout["head_y"]]:                      # no number cut in a bar
@@ -638,7 +638,7 @@ def test_network_meter_drawn_and_not_drawn():
     assert "Network: rx: 1.23 MiB/s  tx: 45.6 KiB/s" in text(app)
     sysi = SystemInfo(cpu_pct=[5.0], mem_total=1 << 30, uptime=59)
     app, _ = make(collector=OneShot([Proc(1, 0, "init", user="root")], sysi))
-    assert "Network" not in text(app)
+    assert "Network:" not in text(app)
 
 
 # -- the GPU meters and the GPU% column -------------------------------------------------------
@@ -697,7 +697,7 @@ def test_no_gpu_header_is_what_it_was():
         app, _ = _gpu_app([], size)
         body = text(app)
         assert "GPU" not in body and "VRAM" not in body
-        assert app.layout["head_y"] == 5           # 2 core rows, Mem, Swp, 2 lines, a blank: as before
+        assert app.layout["tab_y"] == 5 and app.layout["head_y"] == 6   # the header as before, then the tab bar
 
 
 def test_gpu_column_shown_only_when_there_are_gpus_and_a_gpu_pct():

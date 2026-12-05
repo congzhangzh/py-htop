@@ -61,4 +61,13 @@ CATALOG = {
     "msg.save_failed": "Could not save: {detail}",
     "msg.settings_saved": "Saved the view as default: {path}",
     "msg.settings_bad": "Settings not used: {keys}",
+    "tab.processes": "Processes", "tab.io": "I/O", "tab.network": "Network",
+    "col.rrate": "READ/s", "col.wrate": "WRITE/s", "col.rtotal": "READ", "col.wtotal": "WRITE",
+    "col.nic": "Interface", "col.addr": "Address", "col.link": "State", "col.rxs": "RX/s",
+    "col.txs": "TX/s", "col.rx": "RX", "col.tx": "TX", "col.speed": "Speed",
+    "foot.io_denied": "another user's process: needs root",
+    "foot.io_na": "not given by this OS",
+    "msg.not_here": "Not on the Network tab: press Tab to go back to a process list",
+    "net.none": "No network interface known",
+    "help.tabs": "switch the tab: Processes, I/O, Network (or click its name)",
 }

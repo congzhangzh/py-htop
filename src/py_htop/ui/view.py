@@ -14,7 +14,8 @@ from py_htop.i18n import t
 from py_htop.term.screen import Style
 from py_htop.term.text import fit, width
 from py_htop.ui import listing
-from py_htop.ui.columns import BY_KEY, COLUMNS, DENIED_COLS, pid_width
+from py_htop.ui.columns import (ALL_BY_KEY, COLUMNS, DENIED_COLS, IO_COLUMNS, NIC_COLUMNS,
+                                pid_width)
 from py_htop.ui.columns import width as col_width
 
 if TYPE_CHECKING:
@@ -47,12 +48,15 @@ FKEYS = {
     "list": [("F1", "key.help", "f1"), ("F3", "key.search", "f3"), ("F4", "key.filter", "f4"),
              ("F5", "key.tree", "f5"), ("F6", "key.sort", "f6"), ("F7", "key.nice_minus", "f7"),
              ("F8", "key.nice_plus", "f8"), ("F9", "key.kill", "f9"), ("F10", "key.quit", "f10")],
+    "net": [("F1", "key.help", "f1"), ("F10", "key.quit", "f10")],
     "menu": [("Enter", "key.select", "enter"), ("Esc", "key.cancel", "esc")],
     "affinity": [("Space", "key.toggle", "space"), ("Enter", "key.apply", "enter"),
                  ("Esc", "key.cancel", "esc")],
 }
 
-HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"),
+TABS = (("processes", "tab.processes"), ("io", "tab.io"), ("network", "tab.network"))
+
+HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"), ("Tab", "help.tabs"),
         ("← → ^A ^E", "help.hscroll"), ("Space", "help.tag"), ("U", "help.untag"),
         ("F3 /", "help.search"), ("F4 \\", "help.filter"), ("F5 t", "help.tree"),
         ("- + *", "help.fold"), ("F6 < >", "help.sort"), ("P M T N", "help.sort_keys"),
@@ -268,15 +272,64 @@ def shown(st, snap=None) -> list:
     return [c for c in COLUMNS if c.key != "gpu"]
 
 
+def active(st, snap=None) -> list:
+    """The columns of the list on the current tab (Processes: shown(); I/O: its own)."""
+    return IO_COLUMNS if st.tab == "io" else shown(st, snap)
+
+
+def sort_of(st) -> tuple[str, bool]:
+    """The sort column and direction of the current list tab."""
+    return (st.io_sort, st.io_reverse) if st.tab == "io" else (st.sort, st.reverse)
+
+
+def _tabbar(app: "App", y: int) -> None:
+    """`Processes  I/O  Network`, the current tab highlighted; where each label is is kept for
+    the mouse."""
+    s, x = app.screen, 0
+    spans = app.layout["tabs"] = []
+    app.layout["tab_y"] = y
+    for tab, key in TABS:
+        label = " " + t(key) + " "
+        x0 = x
+        x = s.put(x, y, label, SEL if tab == app.state.tab else LABEL)
+        spans.append((x0, x, tab))
+        x += 1
+
+
+def _nic_columns(app: "App", y: int) -> None:
+    s = app.screen
+    s.put(0, y, " " * s.cols, HEAD)
+    x = -app.state.hscroll
+    for title, w, align, _ in NIC_COLUMNS:
+        s.put(x, y, fit(t(title), w, align), HEAD)
+        x += w + 1
+
+
+def _nic_row(app: "App", y: int, nic, selected: bool) -> None:
+    s = app.screen
+    base = SEL if selected else Style()
+    if selected:
+        s.put(0, y, " " * s.cols, SEL)
+    x = -app.state.hscroll
+    for _, w, align, cell in NIC_COLUMNS:
+        text = cell(nic, w)
+        style = base
+        if not selected and w == 5:                      # the link state
+            style = Style(fg=GREEN, bold=True) if nic.up else Style(fg=RED) if nic.up is False else DIM
+        s.put(x, y, fit(text, w, align), style)
+        x += w + 1
+
+
 def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
     """The header row, scrolled left by state.hscroll with the rows (htop: nothing pinned);
     returns each visible column's on-screen (x0, x1, key) for the mouse."""
     s, st = app.screen, app.state
     s.put(0, y, " " * s.cols, HEAD)
     x, spans = -st.hscroll, []
-    for c in shown(st, app.snap):
+    sort = sort_of(st)[0]
+    for c in active(st, app.snap):
         w = col_width(c, app.pid_cells) or max(s.cols - x, 0)
-        style = HEAD_SORT if c.key == st.sort else HEAD
+        style = HEAD_SORT if c.key == sort else HEAD
         s.put(x, y, fit(t(c.title), w, c.align), style)
         x0, x1 = max(x, 0), min(x + w + 1, s.cols)
         if x1 > x0:
@@ -295,10 +348,10 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
     if selected:
         s.put(0, y, " " * s.cols, SEL)
     x = -st.hscroll
-    for c in shown(st, app.snap):
+    for c in active(st, app.snap):
         if c.key == "command":
             break
-        if p.denied and c.key in DENIED_COLS:
+        if p.denied and st.tab == "processes" and c.key in DENIED_COLS:
             text = "-"
         elif c.key == "user" and p.user is None:
             text = t("pending")
@@ -315,7 +368,7 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
         s.put(x + cw, y, " ", base)
         x += cw + 1
     app.layout["cmd_x"] = x + st.hscroll
-    if "command" not in (st.columns or ("command",)):
+    if st.tab == "processes" and "command" not in (st.columns or ("command",)):
         return
     w = max(s.cols - x, 0)
     cmd = command_text(p, prefix)
@@ -340,7 +393,7 @@ def selected_cells(app: "App") -> int:
     if not 0 <= st.selected < len(app.visible) or "cmd_x" not in app.layout:
         return 0
     p = app.visible[st.selected]
-    if st.columns and "command" not in st.columns:
+    if st.tab == "processes" and st.columns and "command" not in st.columns:
         return app.layout["cmd_x"]            # no Command column: the row ends where it began
     return app.layout["cmd_x"] + width(command_text(p, app.layout.get("prefix", {}).get(p.pid, "")))
 
@@ -357,6 +410,13 @@ def _fkeys(app: "App", y: int, entries: list[tuple[str, str, str]], x: int = 0) 
         if x >= s.cols:
             break
     return x
+
+
+def io_reason(p) -> str:
+    """Why the selected process has no I/O numbers ("" when it has them)."""
+    if p.io_read is not None or p.io_write is not None:
+        return ""
+    return t({"denied": "foot.io_denied", "n/a": "foot.io_na"}.get(p.io_why, "foot.io_na"))
 
 
 def _footer(app: "App") -> None:
@@ -378,9 +438,15 @@ def _footer(app: "App") -> None:
         s.put(0, y, fit(st.message, s.cols), WARN)
         return
     mode = "menu" if st.mode in ("sort", "signal", "user") else st.mode
+    if mode == "list" and st.tab == "network":
+        mode = "net"
     x = _fkeys(app, y, FKEYS.get(mode, FKEYS["list"]))
     # what is narrowing the list, so a filtered view never looks like missing processes
     notes = []
+    if st.tab == "io" and 0 <= st.selected < len(app.visible):
+        why = io_reason(app.visible[st.selected])
+        if why:
+            notes.append(why)
     if st.filter:
         notes.append(t("foot.filtered", text=st.filter))
     if st.user is not None:
@@ -419,7 +485,7 @@ def _menu(app: "App", top: int) -> None:
 def _menu_labels(app: "App") -> list[str]:
     st, items = app.state, app.menu_items
     if st.mode == "sort":
-        return [t(BY_KEY[k].title) for k in items]
+        return [t(ALL_BY_KEY[k].title) for k in items]
     if st.mode == "signal":
         return [(f"{sig.number:>2} " if sig.number > 0 else "") + t(sig.key) for sig in items]
     if st.mode == "user":
@@ -457,6 +523,27 @@ def _overlay(app: "App") -> None:
         s.put(max(s.cols - w - 1, 0), 1 + i, fit(" " + l, w), OVL)
 
 
+def _network(app: "App", y: int) -> None:
+    """The Network tab's rows: its own selection and scroll, drawn under the header at y."""
+    s, st = app.screen, app.state
+    nics = app.snap.system.nics if app.snap else []
+    rows = max(s.rows - y - 1, 1)
+    app.layout["list_y"], app.layout["list_rows"] = y, rows
+    st.net_selected = max(0, min(st.net_selected, len(nics) - 1))
+    if st.net_selected < st.net_top:
+        st.net_top = st.net_selected
+    elif st.net_selected >= st.net_top + rows:
+        st.net_top = st.net_selected - rows + 1
+    st.net_top = max(0, min(st.net_top, max(len(nics) - rows, 0)))
+    for i, nic in enumerate(nics[st.net_top:st.net_top + rows]):
+        _nic_row(app, y + i, nic, st.net_top + i == st.net_selected)
+    if not nics:
+        s.put(1, y, t("net.none"), DIM)
+    _footer(app)
+    if st.overlay:
+        _overlay(app)
+
+
 def draw(app: "App") -> None:
     s, st, snap = app.screen, app.state, app.snap
     s.clear()
@@ -466,11 +553,20 @@ def draw(app: "App") -> None:
         return
     y = _header(app)
     app.pid_cells = pid_width(snap.procs if snap else [])
+    if snap is not None and s.rows >= 8:
+        _tabbar(app, y)
+        y += 1
     app.layout["head_y"] = y
+    if st.tab == "network":
+        app.visible, app.layout["prefix"], app.layout["cols"] = [], {}, []
+        _nic_columns(app, y)
+        _network(app, y + 1)
+        return
     app.layout["cols"] = _columns(app, y)
     y += 1
     mem_total = snap.system.mem_total if snap else 0
-    vis, prefix = listing.visible(snap.procs if snap else [], st.sort, st.reverse, st.filter,
+    sort, reverse = sort_of(st)
+    vis, prefix = listing.visible(snap.procs if snap else [], sort, reverse, st.filter,
                                   st.user, st.tree, st.folded, mem_total)
     app.visible = vis
     rows = max(s.rows - y - 1, 1)

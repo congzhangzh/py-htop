@@ -55,4 +55,13 @@ CATALOG = {
     "msg.save_failed": "Enregistrement impossible : {detail}",
     "msg.settings_saved": "Vue enregistrée comme défaut : {path}",
     "msg.settings_bad": "Réglages non utilisés : {keys}",
+    "tab.processes": "Processus", "tab.io": "E/S", "tab.network": "Réseau",
+    "col.rrate": "READ/s", "col.wrate": "WRITE/s", "col.rtotal": "READ", "col.wtotal": "WRITE",
+    "col.nic": "Interface", "col.addr": "Adresse", "col.link": "État", "col.rxs": "RX/s",
+    "col.txs": "TX/s", "col.rx": "RX", "col.tx": "TX", "col.speed": "Débit",
+    "foot.io_denied": "processus d'un autre utilisateur : droits root requis",
+    "foot.io_na": "non fourni par ce système",
+    "msg.not_here": "Indisponible sur l'onglet Réseau : Tab pour revenir à une liste de processus",
+    "net.none": "Aucune interface réseau connue",
+    "help.tabs": "changer d'onglet : Processus, E/S, Réseau (ou cliquer son nom)",
 }

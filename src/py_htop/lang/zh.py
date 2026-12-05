@@ -50,4 +50,13 @@ CATALOG = {
     "msg.save_failed": "无法保存：{detail}",
     "msg.settings_saved": "已把当前视图存为默认：{path}",
     "msg.settings_bad": "未使用的设置：{keys}",
+    "tab.processes": "进程", "tab.io": "I/O", "tab.network": "网络",
+    "col.rrate": "READ/s", "col.wrate": "WRITE/s", "col.rtotal": "READ", "col.wtotal": "WRITE",
+    "col.nic": "接口", "col.addr": "地址", "col.link": "状态", "col.rxs": "RX/s",
+    "col.txs": "TX/s", "col.rx": "RX", "col.tx": "TX", "col.speed": "速率",
+    "foot.io_denied": "其他用户的进程：需要 root 权限",
+    "foot.io_na": "本系统不提供",
+    "msg.not_here": "网络页不可用：按 Tab 回到进程列表",
+    "net.none": "未发现网络接口",
+    "help.tabs": "切换标签页：进程、I/O、网络（也可点击名称）",
 }
