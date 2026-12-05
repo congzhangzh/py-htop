@@ -709,7 +709,7 @@ def test_gpu_column_shown_only_when_there_are_gpus_and_a_gpu_pct():
     col = head.index("GPU%")
     y = app.layout["list_y"]
     cells = {r.split()[0]: r[col:col + 4] for r in body[y:] if r.strip()}
-    assert cells["1"] == "12.3" and cells["2"].strip() == "—"            # None: a dash, not a 0
+    assert cells["1"] == "12.3" and cells["2"].strip() == "-"            # None: a dash, not a 0
     none = [Proc(1, 0, "init", user="root"), Proc(2, 1, "x", user="me")]
     app, _ = _gpu_app(_gpus(), (100, 30), none)                          # macOS: no per-process data
     assert "GPU%" not in app.screen.text()[app.layout["head_y"]]
@@ -724,7 +724,8 @@ def test_gpu_column_listed_in_settings_is_always_drawn_and_saved():
     assert "GPU%" not in app.screen.text()[app.layout["head_y"]]        # drawn at the next frame
     app.step()
     assert "GPU%" in app.screen.text()[app.layout["head_y"]]
-    assert "—" in text(app)
+    rows = app.screen.text()[app.layout["list_y"]:app.layout["list_y"] + app.layout["list_rows"]]
+    assert any(r.split()[1:2] == ["-"] for r in rows if r.strip())    # PID, then GPU% "-" (unknown)
     app.state.columns = ()
     assert "gpu" not in [c.key for c in app_shown(app)]
 
