@@ -419,45 +419,54 @@ def test_input_under_pty(ignored):
         how = signal.SIG_IGN if ignored else signal.SIG_DFL
         signal.signal(signal.SIGINT, how)
         signal.signal(signal.SIGTSTP, how)
-        os.execvpe(sys.executable, [sys.executable, "-m", "py_htop.term", "--events", "8"], env)
+        os.execvpe(sys.executable, [sys.executable, "-m", "py_htop.term", "--events", "30"], env)
     got = b""
 
-    def pump(until: bytes = b"", secs: float = 0.3):
+    def pump(until: bytes, since: int = 0) -> None:
+        """Read until `until` shows up after offset `since`, at most 20 s: each step waits on
+        the child's own line for the event (EV ...), never on a fixed sleep, so a box at load
+        ~15 can't let the next bytes join the last ones or meet a suspend or a ^C flush."""
         nonlocal got
-        end = time.monotonic() + (10 if until else secs)
-        while time.monotonic() < end:
-            if until and until in got:
-                return
+        end = time.monotonic() + 20
+        while time.monotonic() < end and until not in got[since:]:
             r, _, _ = select.select([fd], [], [], 0.05)
             if r:
                 try:
                     got += os.read(fd, 65536)
-                except OSError:
-                    return
+                except OSError:             # the child is gone (EIO)
+                    break
+        assert until in got[since:], f"no {until!r} from the child; it wrote {got[since:][-300:]!r}"
+
+    def send(data: bytes, until: bytes) -> bytes:
+        mark = len(got)
+        os.write(fd, data)
+        pump(until, mark)
+        return got[mark:]
     pump(b"READY")
-    os.write(fd, b"\x1b[Ax")
-    pump()
-    os.write(fd, b"\x1b")                 # alone: the Esc key after ~30 ms
-    pump()
+    send(b"\x1b[Ax", b"EV Key(key='x'")
+    send(b"\x1b", b"EV Key(key='esc'")    # alone: the Esc key after ~30 ms
+    mark = len(got)
     winsize(fd, 30, 100)                  # SIGWINCH to the child
-    pump()
+    pump(b"EV Resize(", mark)
     mark = len(got)
     os.write(fd, b"\x1a")                 # Ctrl+Z
-    pump()
+    if not ignored:                       # suspended (it stops itself) and back: the screen again
+        pump(b"\x1b[?1049h", mark)        # after mark, only the resume writes it
+    send(b"y", b"EV Key(key='y'")         # it reads again
     after_z = got[mark:]
-    os.write(fd, b"\x1b[<64;3;4M")        # wheel up
-    pump()
-    os.write(fd, b"\x03")                 # Ctrl+C (alone: an interrupt flushes pending input)
-    pump(b"EVENTS")
-    pump()
+    send(b"\x1b[<64;3;4M", b"EV Mouse(")  # wheel up
+    send(b"\x03", b"EVENTS")             # Ctrl+C (alone: an interrupt flushes pending input)
     os.waitpid(pid, 0)
-    res = json.loads(re.search(rb"EVENTS (\{.*\})", got).group(1))
+    m = re.search(rb"EVENTS (\{.*\})", got)
+    assert m, f"no EVENTS line; the child wrote {got[-600:]!r}"
+    res = json.loads(m.group(1))
     evs = res["events"]
     assert res["modes_restored"] is True
     assert evs == ["Key(key='up', ctrl=False, alt=False, shift=False)",
                    "Key(key='x', ctrl=False, alt=False, shift=False)",
                    "Key(key='esc', ctrl=False, alt=False, shift=False)",
                    "Resize(cols=100, rows=30)",
+                   "Key(key='y', ctrl=False, alt=False, shift=False)",
                    "Mouse(x=2, y=3, kind='wheel_up', button=0)",
                    "KeyboardInterrupt"]
     assert res["sigint_ignored_after"] is ignored
