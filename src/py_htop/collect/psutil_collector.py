@@ -1,10 +1,12 @@
-"""The fallback collector: psutil, on every OS. Slower than the per-OS ones (it asks the
-kernel per process), but complete and always there."""
+"""The fallback collector: psutil, on every OS. Complete and always there, but it asks the
+kernel per process: 45 ms (Linux) to 3.5 s (Windows) a refresh in the spike. Owner: comp-collect."""
 from __future__ import annotations
+
+import time
 
 import psutil
 
-from py_htop.collect import Proc
+from py_htop.model import Proc, Snapshot, SystemInfo
 
 _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
           "memory_info", "cpu_times", "create_time"]
@@ -13,18 +15,35 @@ _ATTRS = ["pid", "ppid", "name", "username", "status", "nice", "num_threads",
 class PsutilCollector:
     name = "psutil"
 
-    def collect(self) -> list[Proc]:
-        out = []
+    def collect(self) -> Snapshot:
+        t0 = time.perf_counter()
+        procs = []
         for p in psutil.process_iter(_ATTRS, ad_value=None):
             i = p.info
             mem, cpu = i["memory_info"], i["cpu_times"]
-            out.append(Proc(
+            procs.append(Proc(
                 pid=i["pid"], ppid=i["ppid"] or 0, name=i["name"] or "",
-                user=i["username"] or "", state=(i["status"] or "?")[:1].upper(),
+                user=i["username"], state=(i["status"] or "?")[:1].upper(),
                 nice=i["nice"] if isinstance(i["nice"], int) else 0,
                 threads=i["num_threads"] or 0,
                 rss=mem.rss if mem else 0, vms=mem.vms if mem else 0,
                 cpu_time=(cpu.user + cpu.system) if cpu else 0.0,
                 start_time=i["create_time"] or 0.0,
+                denied=mem is None or cpu is None,
             ))
-        return out
+        vm, sw = psutil.virtual_memory(), psutil.swap_memory()
+        try:
+            load = psutil.getloadavg() if hasattr(psutil, "getloadavg") else None
+        except OSError:
+            load = None
+        system = SystemInfo(
+            cpu_pct=psutil.cpu_percent(percpu=True), mem_total=vm.total,
+            mem_used=vm.total - vm.available, swap_total=sw.total, swap_used=sw.used,
+            load=load, uptime=time.time() - psutil.boot_time(), tasks=len(procs),
+            threads=sum(p.threads for p in procs),
+            running=sum(p.state == "R" for p in procs))
+        return Snapshot(procs, system, time.monotonic(),
+                        (time.perf_counter() - t0) * 1000, self.name)
+
+    def close(self) -> None:
+        pass

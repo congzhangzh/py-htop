@@ -1,0 +1,43 @@
+name: ci
+# Every push, on every branch, and every pull request get the same tests a release gets:
+# release.yml calls this file, so a tag can't publish what these jobs wouldn't pass.
+on:
+  push:
+    branches: ['**'] # not tags: a tag runs these through release.yml
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to test (empty = the one that started the run)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: true # the first failure stops the round
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.14
+      - run: uv sync -q
+      # The UTF-8 net: text I/O that falls back to the locale's encoding raises.
+      - name: The suite
+        run: uv run --no-sync pytest -q
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+      - name: The collection spike, for the record
+        run: uv run --no-sync python spike/collect_bench.py --rounds 5

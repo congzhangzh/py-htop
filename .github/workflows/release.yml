@@ -1,0 +1,190 @@
+name: release
+
+# A tag is a release, and nothing else is: pushing the tag <YYYYMMDD>.<N>, on a commit of
+# main, publishes that version on PyPI, as py-htop, and on GitHub. By hand, a dry run of any
+# commit with nothing published (version <day>.0):
+#   gh workflow run release.yml -R congzhangzh/py-htop [--ref <branch>] [-f ref=<sha>]
+#
+#   ci        ci.yml: the suite on each OS
+#   build     the sdist and the one pure-Python wheel, version <YYYYMMDD>.<N>
+#   smoke×OS  `uv tool install` of that wheel, then release/smoke.py
+#   draft     a GitHub draft release with every file, notes from the commits since the last
+#   pypi      the wheel and the sdist to PyPI (Trusted Publishing, environment pypi)
+#   release   the draft published
+on:
+  push:
+    tags: ['[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].*']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The commit to build (empty = the tip of the branch the run is on)
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  build:
+    needs: ci
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.v.outputs.sha }}
+      news: ${{ steps.news.outputs.news }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - id: v
+        name: Name the release
+        env:
+          PUBLISH: ${{ github.event_name == 'push' }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [ "$PUBLISH" = true ]; then
+            tag=$GITHUB_REF_NAME
+            if ! [[ $tag =~ ^[0-9]{8}\.[1-9][0-9]*$ ]]; then
+              echo "::error::$tag is not <YYYYMMDD>.<N>"; exit 1
+            fi
+            if ! git merge-base --is-ancestor "$sha" origin/main; then
+              echo "::error::$tag: ${sha:0:12} is not on main"; exit 1
+            fi
+          else
+            tag=$(date -u +%Y%m%d).0
+          fi
+          echo "release $tag from ${sha:0:12}"
+          { echo "tag=$tag"; echo "version=$tag"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+      - id: news
+        name: What's new since the last release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.v.outputs.tag }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          prev=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft | not) | .tagName' | while read -r t; do
+              if [ "$t" != "$TAG" ] && git merge-base --is-ancestor "$t" "$SHA" 2> /dev/null; then
+                echo "$t"; break
+              fi
+            done)
+          url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+          {
+            if [ -n "$prev" ]; then
+              echo "**What's new** since [\`$prev\`]($url/releases/tag/$prev):"; range=$prev..$SHA
+            else
+              echo "**What's new:** the first release."; range=$SHA
+            fi
+            echo
+            git log --no-merges --reverse --format="- %s ([\`%h\`]($url/commit/%H))" "$range"
+          } > news.md
+          tee -a "$GITHUB_STEP_SUMMARY" < news.md
+          { echo "news<<EOF_NEWS"; cat news.md; echo "EOF_NEWS"; } >> "$GITHUB_OUTPUT"
+      - name: Build the sdist and the wheel
+        run: |
+          uv version --frozen "${{ steps.v.outputs.version }}"
+          printf 'COMMIT = "%s"\n' "${{ steps.v.outputs.sha }}" > src/py_htop/_build.py
+          uv build
+          ls -l dist
+          unzip -l dist/*.whl | grep -q 'py_htop/_build.py'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the wheel, not the checkout
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          uv tool install --python 3.14 --find-links dist "py-htop==$VERSION"
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+      - run: uv run --no-project --python 3.14 python release/smoke.py
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+
+  draft:
+    needs: [build, smoke]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: A draft with every file
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA: ${{ needs.build.outputs.sha }}
+          NEWS: ${{ needs.build.outputs.news }}
+        run: |
+          cd dist && sha256sum -- * > SHA256SUMS
+          {
+            echo "py-htop \`$VERSION\` from \`main\` @ \`${SHA:0:12}\`."
+            echo
+            echo "$NEWS"
+            echo
+            echo "**Install** (needs [uv](https://docs.astral.sh/uv/)): \`uv tool install py-htop==$VERSION\`, or try it with \`uvx py-htop\`. The commands are \`py-htop\` and \`pht\`."
+            echo
+            echo "Published once, never replaced."
+          } > ../notes.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null | grep -qx true; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "py-htop $VERSION" --notes-file ../notes.md ./*
+
+  pypi:
+    needs: [build, draft]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/py-htop/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  release:
+    needs: [build, draft, pypi]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

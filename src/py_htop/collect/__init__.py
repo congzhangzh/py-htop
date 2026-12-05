@@ -1,44 +1,71 @@
-"""Collectors: one snapshot of every process, behind one interface.
+"""Collectors: one snapshot of every process and of the system's meters, behind one interface.
 
-Each OS gets its own fast collector (Linux lean /proc, Windows NtQuerySystemInformation,
-macOS sysctl + proc_pidinfo); psutil is the fallback everywhere. A collector returns plain
-`Proc` records; CPU % is computed by the caller from two snapshots' cpu_time.
+FROZEN (interfaces.md). Owner: comp-collect.
+
+Each OS gets its own fast collector, one batch read of the kernel's table per refresh
+(Linux lean /proc, Windows NtQuerySystemInformation, macOS sysctl KERN_PROC_ALL +
+proc_pidinfo); psutil is the fallback everywhere, `fake` the stand-in for the UI and tests.
+
+A collector:
+- returns a Snapshot from collect(), in well under the refresh budget (spike: 1 to 10 ms);
+- never blocks a refresh on per-process extras (user, command line): it leaves them None and
+  fills them later (on Windows they cost ~15 ms a process through psutil; spike v2);
+- leaves Proc.cpu_pct at 0: rates() computes it from two snapshots;
+- sets Proc.denied where the OS refused the numbers (macOS: other users' processes).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import sys
 from typing import Protocol
 
+from py_htop.model import Proc, Snapshot, SystemInfo
 
-@dataclass(slots=True)
-class Proc:
-    pid: int
-    ppid: int
-    name: str
-    user: str = ""
-    state: str = "?"
-    nice: int = 0
-    priority: int = 0
-    threads: int = 0
-    rss: int = 0          # bytes
-    vms: int = 0          # bytes
-    cpu_time: float = 0.0  # user + system, seconds
-    start_time: float = 0.0
-    cmdline: str = ""
+__all__ = ["Collector", "Proc", "Snapshot", "SystemInfo", "default_collector", "rates", "names"]
 
 
 class Collector(Protocol):
     name: str
 
-    def collect(self) -> list[Proc]: ...
+    def collect(self) -> Snapshot: ...
+
+    def close(self) -> None: ...
+
+
+def _registry() -> dict[str, str]:
+    # name -> "module:Class", imported only when chosen (fast start)
+    return {
+        "fake": "py_htop.collect.fake:FakeCollector",
+        "psutil": "py_htop.collect.psutil_collector:PsutilCollector",
+        # comp-collect adds: "linux", "windows", "macos"
+    }
+
+
+def names() -> list[str]:
+    return list(_registry())
 
 
 def default_collector(name: str | None = None) -> Collector:
     """The collector by name, else the best one this OS has."""
-    from py_htop.collect.psutil_collector import PsutilCollector
-    known = {"psutil": PsutilCollector}
-    if name is not None:
-        if name not in known:
-            raise SystemExit(f"py-htop: no collector {name!r} (known: {', '.join(known)})")
-        return known[name]()
-    return PsutilCollector()
+    reg = _registry()
+    if name is None:
+        own = {"linux": "linux", "win32": "windows", "darwin": "macos"}.get(sys.platform)
+        name = own if own in reg else "psutil"
+    if name not in reg:
+        raise SystemExit(f"py-htop: no collector {name!r} (known: {', '.join(reg)})")
+    mod, cls = reg[name].split(":")
+    import importlib
+    return getattr(importlib.import_module(mod), cls)()
+
+
+def rates(prev: Snapshot | None, cur: Snapshot) -> None:
+    """Fill cur's Proc.cpu_pct from the CPU time used since prev (100 % = one core, as htop)."""
+    if prev is None:
+        return
+    dt = cur.taken - prev.taken
+    if dt <= 0:
+        return
+    before = {(p.pid, p.start_time): p.cpu_time for p in prev.procs}
+    for p in cur.procs:
+        t0 = before.get((p.pid, p.start_time))
+        if t0 is not None:
+            p.cpu_pct = max(0.0, (p.cpu_time - t0) / dt * 100.0)

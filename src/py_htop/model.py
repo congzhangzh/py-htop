@@ -1,0 +1,50 @@
+"""The data every area shares: a process, the system's meters, one snapshot of both.
+
+FROZEN (interfaces.md): add a field with a default if you must; never rename or remove one
+without the RM. Owner: comp-collect.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(slots=True)
+class Proc:
+    pid: int
+    ppid: int
+    name: str
+    user: str | None = None      # None: not looked up yet (the UI shows it as pending)
+    state: str = "?"             # one letter, htop's: R S D Z T I (Windows: R or S)
+    nice: int = 0                # Unix nice; Windows: the priority class mapped onto -20..19
+    priority: int = 0            # the kernel's priority (Windows: BasePriority)
+    threads: int = 0
+    rss: int = 0                 # bytes
+    vms: int = 0                 # bytes
+    cpu_time: float = 0.0        # user + system, seconds, since it started
+    start_time: float = 0.0      # seconds since the epoch
+    cmdline: str | None = None   # None: not looked up yet
+    cpu_pct: float = 0.0         # filled by collect.rates from two snapshots, not by a collector
+    denied: bool = False         # the OS refused us its numbers (memory, CPU): shown as such
+
+
+@dataclass(slots=True)
+class SystemInfo:
+    cpu_pct: list[float] = field(default_factory=list)  # per core, 0..100
+    mem_total: int = 0
+    mem_used: int = 0
+    swap_total: int = 0
+    swap_used: int = 0
+    load: tuple[float, float, float] | None = None       # None where the OS has none (Windows)
+    uptime: float = 0.0                                   # seconds
+    tasks: int = 0
+    threads: int = 0
+    running: int = 0
+
+
+@dataclass(slots=True)
+class Snapshot:
+    procs: list[Proc]
+    system: SystemInfo
+    taken: float               # time.monotonic() when taken
+    collect_ms: float = 0.0    # how long the collection took
+    collector: str = ""        # its name, for the debug overlay

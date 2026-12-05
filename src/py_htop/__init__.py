@@ -1,16 +1,12 @@
 """py-htop: a plain htop in the terminal, for Linux, macOS and Windows.
 
-The skeleton: the command line and a one-shot text listing (`--once`) over the collector
-interface. The TUI, the per-OS collectors, the languages, the debug overlay and the IPC
-channel are the components' work (see README, "Layout").
+The areas meet at frozen interfaces (docs/interfaces.md): collect (snapshots), ops (process
+operations), term (caps, screen, renderer, input), i18n, debug (timings, IPC), app + ui.
 """
 from __future__ import annotations
 
 import argparse
 import sys
-import time
-
-from py_htop.collect import default_collector
 
 try:
     from py_htop._build import COMMIT  # written by release.yml
@@ -32,24 +28,43 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="store_true", help="print the version and exit")
     ap.add_argument("--once", action="store_true",
                     help="print one listing of every process as text and exit")
+    ap.add_argument("--screen", metavar="COLSxROWS", nargs="?", const="120x40",
+                    help="draw two frames headless and print the screen as text (no terminal)")
     ap.add_argument("--collector", default=None,
-                    help="force a collector by name (default: the fastest for this OS)")
-    ap.add_argument("--lang", default=None, help="the language (en, zh, ja, fr)")
+                    help="force a collector by name: fake, psutil, … (default: this OS's fastest)")
+    ap.add_argument("--fake", action="store_true",
+                    help="fake processes and operations that touch nothing (the UI without data)")
+    ap.add_argument("--lang", default=None, help="the language: en, zh, ja, fr")
     a = ap.parse_args(argv)
     if a.version:
         print(version())
         return 0
-    col = default_collector(a.collector)
+    from py_htop import i18n
+    from py_htop.collect import default_collector
+    i18n.set_lang(a.lang)
+    col = default_collector("fake" if a.fake else a.collector)
+    out = sys.stdout
     if a.once:
-        t0 = time.perf_counter()
-        procs = col.collect()
-        ms = (time.perf_counter() - t0) * 1000
-        out = sys.stdout
+        snap = col.collect()
         out.write(f"{'PID':>7} {'PPID':>7} {'USER':<12} {'S':1} {'RES MiB':>8}  COMMAND\n")
-        for p in sorted(procs, key=lambda p: p.pid):
-            out.write(f"{p.pid:>7} {p.ppid:>7} {p.user[:12]:<12} {p.state[:1]:1} "
+        for p in sorted(snap.procs, key=lambda p: p.pid):
+            out.write(f"{p.pid:>7} {p.ppid:>7} {(p.user or '')[:12]:<12} {p.state[:1]:1} "
                       f"{p.rss / 1048576:>8.1f}  {p.name}\n")
-        out.write(f"# {len(procs)} processes, collected in {ms:.1f} ms by {col.name}\n")
+        out.write(f"# {len(snap.procs)} processes, collected in {snap.collect_ms:.1f} ms "
+                  f"by {snap.collector}\n")
         return 0
-    print("py-htop: the TUI is not built yet; try --once", file=sys.stderr)
+    if a.screen:
+        from py_htop.app import App
+        from py_htop.ops import default_ops
+        from py_htop.term.caps import PLAIN
+        from py_htop.term.input import ScriptedInput
+        cols, rows = (int(v) for v in a.screen.lower().split("x"))
+        app = App(col, default_ops(fake=True), ScriptedInput(size=(cols, rows)), None, PLAIN,
+                  interval=0.0)
+        app.step()
+        app.step()                       # the second has CPU % from two snapshots
+        out.write("\n".join(r.rstrip() for r in app.screen.text()) + "\n")
+        return 0
+    print("py-htop: the interactive screen is not built yet; try --screen or --once",
+          file=sys.stderr)
     return 2

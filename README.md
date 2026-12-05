@@ -18,5 +18,6 @@ uv run py-htop --once     # one listing of every process, as text
 |---|---|
 | `src/py_htop/collect/` | collectors: one snapshot of every process, one per OS, psutil as the fallback |
 | `spike/` | measurements that decided the design (`collect_bench.py`) |
-| `release/` | the release's own checks (smoke test of the installed wheel, bench gate) |
+| `release/` | the release's own checks: `smoke.py` on the installed wheel (the bench gate comes with the collectors) |
+| `docs/interfaces.md` | the areas and the frozen interfaces between them |
 | `tests/` | the suite (`uv run pytest`) |
