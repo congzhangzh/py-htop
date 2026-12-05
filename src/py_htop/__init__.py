@@ -5,7 +5,6 @@ operations), term (caps, screen, renderer, input), i18n, debug (timings, IPC), a
 """
 from __future__ import annotations
 
-import argparse
 import sys
 
 try:
@@ -23,7 +22,9 @@ def version() -> str:
     return f"py-htop {ver}" + (f" ({COMMIT[:12]})" if COMMIT else "")
 
 
-def main(argv: list[str] | None = None) -> int:
+def _argparse() -> "argparse.ArgumentParser":
+    """The full parser: --help, errors and anything the fast path does not take."""
+    import argparse
     ap = argparse.ArgumentParser(prog="py-htop", description="A plain htop in the terminal.")
     ap.add_argument("--version", action="store_true", help="print the version and exit")
     ap.add_argument("--once", action="store_true",
@@ -40,7 +41,66 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--debug", action="store_true", help="open with the debug overlay shown")
     ap.add_argument("--ipc", action="store_true",
                     help="serve the debug channel (owner-only) that py-htop-ctl reads and drives")
-    a = ap.parse_args(argv)
+    return ap
+
+
+_FLAGS = ("version", "once", "fake", "debug", "ipc")
+_VALUES = {"--collector": "collector", "--lang": "lang", "--delay": "delay", "-d": "delay"}
+
+
+def _fast(argv: list[str]):
+    """The common command lines without argparse, which costs ~85 ms of the start on Windows
+    (its help formatter imports shutil and _colorize even when nothing is printed). Returns
+    None for anything else (-h, an unknown flag, a missing or bad value): argparse then
+    parses it, so its errors and help stay the reference. tests/test_ui.py checks both agree."""
+    from types import SimpleNamespace
+    a = SimpleNamespace(**{f: False for f in _FLAGS}, screen=None, collector=None, lang=None,
+                        delay=15)
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        name, eq, val = arg.partition("=") if arg.startswith("--") else (arg, "", "")
+        if not eq and arg.startswith("-d") and len(arg) > 2 and not arg.startswith("--"):
+            name, eq, val = "-d", "=", arg[2:]                   # -d10, as argparse takes it
+        if name.startswith("--") and name[2:] in _FLAGS and not eq:
+            setattr(a, name[2:], True)
+        elif name == "--screen":
+            if eq:
+                a.screen = val
+            elif i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                i += 1
+                a.screen = argv[i]
+            else:
+                a.screen = "120x40"
+        elif name in _VALUES:
+            if not eq:
+                if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
+                    return None
+                i += 1
+                val = argv[i]
+            if _VALUES[name] == "delay":
+                if not val.isdigit():
+                    return None
+                val = int(val)
+            setattr(a, _VALUES[name], val)
+        else:
+            return None
+        i += 1
+    return a
+
+
+def _utf8_out() -> None:
+    """Text to a pipe or a file is UTF-8 whatever the system's code page (a Chinese Windows:
+    GBK, which cannot hold every process name); a console is written in UTF-16 by Python."""
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    a = _fast(argv) or _argparse().parse_args(argv)
     if a.version:
         print(version())
         return 0
@@ -48,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     from py_htop.collect import default_collector
     i18n.set_lang(a.lang)
     col = default_collector("fake" if a.fake else a.collector)
+    if a.once or a.screen:
+        _utf8_out()
     out = sys.stdout
     if a.once:
         snap = col.collect()

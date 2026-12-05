@@ -33,7 +33,7 @@ def test_once_prints_a_listing(capsys):
 
 
 def test_screen_headless_with_fake(capsys):
-    assert main(["--screen", "100x30", "--fake"]) == 0
+    assert main(["--screen", "100x30", "--fake", "--lang", "en"]) == 0
     rows = capsys.readouterr().out.splitlines()
     assert len(rows) == 30
     assert any("PID" in r and "Command" in r for r in rows)

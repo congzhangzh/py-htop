@@ -464,3 +464,30 @@ def test_meters_fit_any_core_count_and_size(cores, size):
     assert "Mem[" in meters and "Uptime" in meters
     for line in rows[:app.layout["head_y"]]:                      # no number cut in a bar
         assert not re.search(r"\[\|*\d{1,3}\]", line), line
+
+
+@pytest.mark.parametrize("argv", [
+    [], ["--fake"], ["--screen"], ["--screen", "80x20"], ["--screen=90x10", "--fake"],
+    ["--screen", "--fake"], ["--lang", "zh", "-d", "10"], ["-d5", "--debug"], ["--delay=7"],
+    ["--collector", "psutil", "--ipc"], ["--version"], ["--once", "--lang=fr"],
+])
+def test_the_fast_parser_agrees_with_argparse(argv):
+    from py_htop import _argparse, _fast
+    fast = _fast(argv)
+    assert fast is not None and vars(fast) == vars(_argparse().parse_args(argv))
+
+
+@pytest.mark.parametrize("argv", [["-h"], ["--nope"], ["-d", "x"], ["--lang"], ["--fake=1"]])
+def test_the_rest_goes_to_argparse(argv):
+    from py_htop import _fast
+    assert _fast(argv) is None
+
+
+def test_screen_to_a_gbk_pipe_never_fails():
+    import subprocess
+    import sys
+    env = dict(__import__("os").environ, PYTHONIOENCODING="gbk", PYTHONUTF8="0")
+    r = subprocess.run([sys.executable, "-m", "py_htop", "--screen", "100x30", "--fake"],
+                       capture_output=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+    assert "🐍".encode("utf-8") in r.stdout                  # UTF-8, whatever the code page
