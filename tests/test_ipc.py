@@ -203,19 +203,20 @@ def test_ctl_drives_a_headless_py_htop(chan_dir, capsys):
     try:
         line = p.stdout.readline()
         assert line.startswith("py-htop ipc "), line
-        assert ctl.main(["--pid", str(p.pid), "hello"]) == 0
+        pid = line.split()[2]                          # not p.pid: a venv launcher on Windows
+        assert ctl.main(["--pid", pid, "hello"]) == 0
         assert '"rows": 20' in capsys.readouterr().out
-        assert ctl.main(["--pid", str(p.pid), "keys", "N", "down", "down"]) == 0
-        assert ctl.main(["--pid", str(p.pid), "state"]) == 0
+        assert ctl.main(["--pid", pid, "keys", "N", "down", "down"]) == 0
+        assert ctl.main(["--pid", pid, "state"]) == 0
         assert '"selected_pid": 3' in capsys.readouterr().out
-        assert ctl.main(["--pid", str(p.pid), "screen"]) == 0
+        assert ctl.main(["--pid", pid, "screen"]) == 0
         rows = capsys.readouterr().out.splitlines()
         assert len(rows) == 20 and any("PID" in r for r in rows)
-        assert ctl.main(["--pid", str(p.pid), "keys", "q"]) == 0
+        assert ctl.main(["--pid", pid, "keys", "q"]) == 0
         assert p.wait(timeout=10) == 0
     finally:
         if p.poll() is None:
             p.kill()
             p.wait()
-    assert ctl.main(["--pid", str(p.pid), "screen"]) == 2
+    assert ctl.main(["--pid", pid, "screen"]) == 2
     assert "no py-htop --ipc running" in capsys.readouterr().err

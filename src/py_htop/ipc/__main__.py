@@ -4,6 +4,7 @@ interactive `py-htop --ipc` serves the same channel from the real loop."""
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -26,7 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     app = App(default_collector("fake" if a.fake else None), default_ops(fake=a.fake),
               ScriptedInput(size=(cols, rows)), None, PLAIN)
     with ipc.serve(app) as server:
-        print(f"py-htop ipc {server.address}", flush=True)
+        # its own pid: on Windows a venv's python.exe is a launcher, the pid a parent sees is not it
+        print(f"py-htop ipc {os.getpid()} {server.address}", flush=True)
         until = time.monotonic() + a.seconds if a.seconds else None
         ipc.run_headless(app, server, until=until)
     return 0
