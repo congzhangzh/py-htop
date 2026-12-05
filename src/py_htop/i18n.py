@@ -45,7 +45,9 @@ def _code(value: str) -> str | None:
 
 
 def _macos() -> str | None:
-    """The first of AppleLanguages, through CoreFoundation (no subprocess: fast)."""
+    """The first of AppleLanguages, through CoreFoundation (no subprocess: fast). The call starts
+    two native threads of CoreFoundation's own (invisible to `threading`; harmless here: py-htop
+    never forks; tests that fork call this in a child process)."""
     try:
         import ctypes
         import ctypes.util

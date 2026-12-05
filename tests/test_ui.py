@@ -516,3 +516,113 @@ def test_pid_width_follows_pid_max(monkeypatch):
     if sys.platform.startswith("linux"):
         with open("/proc/sys/kernel/pid_max", encoding="utf-8") as f:
             assert columns.os_pid_digits() == len(str(int(f.read()) - 1))
+
+
+# -- horizontal scroll (htop's Panel scrollH: the whole row and the header, nothing pinned) ---
+LONG = "/usr/bin/python3 -m worker " + " ".join(f"--opt{i}=v{i}" for i in range(40))
+
+
+def _scroll_app(size=(80, 20), cmd=LONG):
+    procs = [Proc(1, 0, "init", user="root", cmdline="init"),
+             Proc(2, 1, "worker", user="root", cmdline=cmd)]
+    return make(collector=OneShot(procs), size=size)
+
+
+def _rows(app):
+    y = app.layout["list_y"]
+    return app.screen.text()[y:y + len(app.visible)]
+
+
+def _line_at(app, pid):
+    return _rows(app)[[p.pid for p in app.visible].index(pid)]
+
+
+def test_left_right_scroll_the_whole_row_and_header_by_5(monkeypatch):
+    monkeypatch.delenv("TERM", raising=False)
+    app, inp = _scroll_app()
+    before = _line_at(app, 2)
+    head0 = app.screen.text()[app.layout["head_y"]]
+    full = before.rstrip()
+    press(app, inp, "right")
+    assert app.state.hscroll == 5
+    assert _line_at(app, 2).startswith(full[5:])                 # the PID column went too
+    assert app.screen.text()[app.layout["head_y"]].startswith(head0[5:].rstrip())
+    press(app, inp, Key("f", ctrl=True))                          # Emacs right, as htop
+    assert app.state.hscroll == 10
+    press(app, inp, "left", "left", "left")                       # never below 0
+    assert app.state.hscroll == 0
+    assert _line_at(app, 2) == before
+    press(app, inp, "right", Key("b", ctrl=True))                 # Emacs left
+    assert app.state.hscroll == 0
+
+
+def test_linux_console_scrolls_20(monkeypatch):
+    monkeypatch.setenv("TERM", "linux")
+    app, inp = _scroll_app()
+    press(app, inp, "right")
+    assert app.state.hscroll == 20
+
+
+def test_ctrl_e_shows_the_selected_rows_end_and_ctrl_a_goes_back(monkeypatch):
+    monkeypatch.delenv("TERM", raising=False)
+    app, inp = _scroll_app()
+    app.state.selected = [p.pid for p in app.visible].index(2)
+    press(app, inp, Key("e", ctrl=True))
+    line = _line_at(app, 2)
+    assert line.endswith(LONG[-20:]) and app.state.mode == "list"   # not the affinity menu
+    assert app.state.hscroll == app.layout["cmd_x"] + width(LONG) - app.screen.cols > 0
+    press(app, inp, Key("a", ctrl=True))
+    assert app.state.hscroll == 0 and app.state.mode == "list"
+    press(app, inp, "$")
+    assert _line_at(app, 2).endswith(LONG[-20:])
+    press(app, inp, "^")
+    assert app.state.hscroll == 0
+    app.state.selected = [p.pid for p in app.visible].index(1)   # a short row: nothing to show
+    press(app, inp, "$")
+    assert app.state.hscroll == 0
+
+
+def test_right_has_no_end_as_htop():
+    app, inp = _scroll_app(size=(60, 20), cmd="short")
+    press(app, inp, *["right"] * 40)
+    assert app.state.hscroll == 200
+    assert all(r.strip() == "" for r in _rows(app))
+    assert app.state_dict()["hscroll"] == 200                     # the IPC's state shows it
+
+
+def test_a_header_click_sorts_by_the_column_under_the_mouse_when_scrolled():
+    app, inp = _scroll_app(size=(80, 20))
+    press(app, inp, *["right"] * 6)                               # 30 cells: PID.. off screen
+    spans = app.layout["cols"]
+    assert spans[0][0] == 0 and all(x0 < x1 for x0, x1, _ in spans)
+    x0, x1, key = next(s for s in spans if s[2] == "time")
+    press(app, inp, Mouse(x0 + 1, app.layout["head_y"], "press"))
+    assert app.state.sort == "time"
+
+
+def test_a_wide_character_cut_by_the_left_edge_is_a_space_and_nothing_shifts():
+    cmd = "进程" * 60
+    app, inp = _scroll_app(size=(70, 20), cmd=cmd)
+    full = _line_at(app, 2)
+    start = full.index("进")
+    app.state.hscroll = start + 1                                 # inside the first 进
+    press(app, inp, Key("x", ctrl=True))                          # an unbound key: just redraw
+    line = _line_at(app, 2)
+    assert width(line) == app.screen.cols
+    assert line.startswith(" 程进程")
+
+
+def test_ctrl_e_follows_a_move_in_the_same_read():
+    app, inp = _scroll_app()
+    i = [p.pid for p in app.visible].index(2)
+    app.state.selected = 1 - i                                    # on init, the short row
+    app.step()
+    press(app, inp, "down" if i == 1 else "up", Key("e", ctrl=True))   # one read, two keys
+    assert _line_at(app, 2).endswith(LONG[-20:])
+
+
+def test_scrolling_back_to_0_draws_exactly_the_unscrolled_screen():
+    app, inp = _scroll_app()
+    first = app.screen.text()
+    press(app, inp, "right", "right", "$", "^")
+    assert app.screen.text() == first

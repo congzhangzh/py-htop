@@ -52,7 +52,8 @@ FKEYS = {
                  ("Esc", "key.cancel", "esc")],
 }
 
-HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"), ("Space", "help.tag"), ("U", "help.untag"),
+HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"),
+        ("← → ^A ^E", "help.hscroll"), ("Space", "help.tag"), ("U", "help.untag"),
         ("F3 /", "help.search"), ("F4 \\", "help.filter"), ("F5 t", "help.tree"),
         ("- + *", "help.fold"), ("F6 < >", "help.sort"), ("P M T N", "help.sort_keys"),
         ("I", "help.invert"), ("F", "help.follow"), ("u", "help.user"), ("F7 ]  F8 [", "help.nice"),
@@ -174,15 +175,18 @@ def _label_line(app: "App", x: int, y: int, line: str, w: int) -> None:
 
 
 def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
-    """The header row; returns each column's (x0, x1, key) for the mouse."""
+    """The header row, scrolled left by state.hscroll with the rows (htop: nothing pinned);
+    returns each visible column's on-screen (x0, x1, key) for the mouse."""
     s, st = app.screen, app.state
     s.put(0, y, " " * s.cols, HEAD)
-    x, spans = 0, []
+    x, spans = -st.hscroll, []
     for c in COLUMNS:
         w = col_width(c, app.pid_cells) or max(s.cols - x, 0)
         style = HEAD_SORT if c.key == st.sort else HEAD
         s.put(x, y, fit(t(c.title), w, c.align), style)
-        spans.append((x, min(x + w + 1, s.cols), c.key))
+        x0, x1 = max(x, 0), min(x + w + 1, s.cols)
+        if x1 > x0:
+            spans.append((x0, x1, c.key))
         x += w + 1
         if x >= s.cols:
             break
@@ -190,12 +194,13 @@ def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
 
 
 def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> None:
+    """One process, scrolled left by state.hscroll (Screen.put clips both edges)."""
     s, st = app.screen, app.state
     tagged = p.pid in st.tagged
     base = SEL if selected else TAG if tagged else DIM if p.denied else Style()
     if selected:
         s.put(0, y, " " * s.cols, SEL)
-    x = 0
+    x = -st.hscroll
     for c in COLUMNS:
         if c.key == "command":
             break
@@ -211,16 +216,35 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
                 style = STATE.get(text, base)
             elif c.key == "user" and p.user is None:
                 style = DIM
-        x = s.put(x, y, fit(text, col_width(c, app.pid_cells), c.align), style)
-        x = s.put(x, y, " ", base)
+        cw = col_width(c, app.pid_cells)
+        s.put(x, y, fit(text, cw, c.align), style)
+        s.put(x + cw, y, " ", base)
+        x += cw + 1
     w = max(s.cols - x, 0)
+    cmd = command_text(p, prefix)
     if p.cmdline is None:
-        cmd = prefix + p.name + " " + t("pending")
         style = base if selected or tagged else DIM
     else:
-        cmd = prefix + (p.cmdline or p.name)      # "": none to read (a kernel thread)
         style = base
     s.put(x, y, fit(cmd, w), style)
+    app.layout["cmd_x"] = x + st.hscroll
+
+
+def command_text(p, prefix: str) -> str:
+    """The Command cell's whole text (the tree prefix, then the command line or the name)."""
+    if p.cmdline is None:
+        return prefix + p.name + " " + t("pending")
+    return prefix + (p.cmdline or p.name)        # "": none to read (a kernel thread)
+
+
+def selected_cells(app: "App") -> int:
+    """The selected row's whole width in cells, unscrolled (Ctrl+E / $: htop's selectedLen),
+    for the selection as it is now, not as last drawn: keys can come several in one read."""
+    st = app.state
+    if not 0 <= st.selected < len(app.visible) or "cmd_x" not in app.layout:
+        return 0
+    p = app.visible[st.selected]
+    return app.layout["cmd_x"] + width(command_text(p, app.layout.get("prefix", {}).get(p.pid, "")))
 
 
 def _fkeys(app: "App", y: int, entries: list[tuple[str, str, str]], x: int = 0) -> int:
@@ -368,6 +392,7 @@ def draw(app: "App") -> None:
     elif st.selected >= st.top + rows:
         st.top = st.selected - rows + 1
     st.top = max(0, min(st.top, max(len(vis) - rows, 0)))
+    app.layout["prefix"] = prefix
     for i, p in enumerate(vis[st.top:st.top + rows]):
         _row(app, y + i, p, prefix.get(p.pid, ""), st.top + i == st.selected, mem_total)
     if st.mode in ("sort", "signal", "user", "affinity"):

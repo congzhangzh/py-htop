@@ -28,6 +28,7 @@ CATALOG = {
     "win.end": "结束", "win.end_tree": "结束进程树",
     "help.title": "py-htop：按键与鼠标", "help.close": "按任意键返回",
     "help.move": "移动选择", "help.tag": "标记或取消标记进程（然后下移）",
+    "help.hscroll": "左右滚动列表；回到行首；滚到选中行的末尾",
     "help.untag": "取消全部标记", "help.search": "按名称或命令行搜索（再按 F3：下一个）",
     "help.filter": "只显示匹配的进程", "help.tree": "树状视图",
     "help.fold": "树状：折叠、展开所选分支；全部折叠或展开",

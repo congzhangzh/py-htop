@@ -1,7 +1,10 @@
 """Languages: complete catalogs, the same placeholders, honest review marks, detection in the
 right order, the settings file, and a screen that lines up in every language."""
 import importlib
+import os
 import string
+import subprocess
+import sys
 
 import pytest
 
@@ -80,7 +83,14 @@ def test_detect_without_env_uses_the_os(monkeypatch):
 
 
 def test_the_real_os_lookup_never_raises():
-    assert i18n.detect({}) in i18n.LANGS
+    """In a child process: on macOS CoreFoundation's lookup starts native threads that stay for
+    the life of the process, and a later forkpty() in this one (the pty tests) then warns that
+    the process is multi-threaded."""
+    r = subprocess.run([sys.executable, "-c", "from py_htop import i18n; print(i18n.detect({}))"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() in i18n.LANGS
 
 
 def test_settings_file_and_lang_order(tmp_path, monkeypatch):
