@@ -149,7 +149,7 @@ def test_psutil_reader(monkeypatch):
 
     table = [C(3, socket.AF_INET, socket.SOCK_STREAM, Addr("192.0.2.1", 5000), Addr("198.51.100.2", 443), "ESTABLISHED", 10),
              C(4, socket.AF_INET6, socket.SOCK_DGRAM, Addr("::", 5353), (), "NONE", None),
-             C(5, socket.AF_UNIX, socket.SOCK_STREAM, "/x", (), "NONE", 1)]
+             C(5, 1, socket.SOCK_STREAM, "/x", (), "NONE", 1)]
 
     class Proc_:
         def __init__(self, pid):
@@ -199,6 +199,26 @@ def test_nothing_reads_or_imports_while_the_tab_is_off():
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", env={**__import__("os").environ, "PYTHONUTF8": "1", "PY_HTOP_NO_GPU": "1"})
     assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the Linux collector")
+def test_the_linux_collector_reads_the_real_sockets_when_asked():
+    from py_htop.collect.linux import LinuxCollector
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    c = LinuxCollector()
+    try:
+        c.want_conns = True
+        snap = c.collect()
+        mine = [x for x in snap.system.conns if x.lport == port and x.state == "LISTEN"]
+        assert mine and mine[0].pid == __import__("os").getpid() and mine[0].raddr == "0.0.0.0"
+        c.want_conns = False
+        assert c.collect().system.conns is None
+    finally:
+        c.close()
+        srv.close()
 
 
 def test_the_app_asks_for_sockets_only_on_the_network_tab():

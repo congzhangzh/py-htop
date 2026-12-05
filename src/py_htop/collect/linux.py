@@ -320,7 +320,7 @@ class LinuxCollector:
         if self.want_conns:                # the Network tab is shown: its sockets (nothing otherwise)
             from py_htop.collect import conns
             if getattr(self, "_conns", None) is None:
-                self._conns = conns.Conns("linux", conns.LinuxConns(self._proc, diag=self._list_nics).read)
+                self._conns = conns.Conns("linux", conns.LinuxConns(self._proc.decode(), diag=self._list_nics).read)
             self._conns.fill(system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
