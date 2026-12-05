@@ -4,14 +4,15 @@ that gives the terminal back as it was, also after a crash, Ctrl+C, SIGTERM or S
     with term.open() as t:          # or: inp, ren, caps = t = term.open(); ...; t.close()
         App(collector, ops, t.input, t.renderer, t.caps).run()
 
-open() puts the terminal in raw mode (POSIX: termios, keeping ISIG so Ctrl+C is SIGINT;
-Windows: console modes with VT on both sides, UTF-8 code pages), asks the terminal what it
+open() puts the terminal in raw mode (POSIX: termios, keeping ISIG so Ctrl+C is SIGINT, with
+Python's handler even when the start ignored it; Windows: console modes with VT on both sides
+and Ctrl+C as a key, UTF-8 code pages), asks the terminal what it
 can do (DECRQM 2026 and 2027, the kitty keyboard flags, XTVERSION, with DA1 as the fence: every
 terminal answers DA1, so its answer ends the wait early), and picks the width mode. It does not
 call renderer.start(): the App owns start() and stop(); close() calls stop() again as a net.
 
-Ctrl+C is KeyboardInterrupt on every OS: SIGINT (POSIX), the console's Ctrl+C (Windows), and
-read() raises it when the key arrives as a key (the kitty keyboard protocol sends it so).
+Ctrl+C is KeyboardInterrupt on every OS: SIGINT on POSIX (installed if the start ignored it),
+and read() raises it when Ctrl+C arrives as a key (Windows always; the kitty keyboard protocol).
 """
 from __future__ import annotations
 
@@ -218,9 +219,17 @@ class PosixBackend:
         self._rpipe, self._wpipe = os.pipe()
         os.set_blocking(self._wpipe, False)
         os.set_blocking(self._rpipe, False)
-        for sig, h in ((signal.SIGWINCH, self._on_winch), (signal.SIGTSTP, self._on_tstp),
-                       (signal.SIGTERM, self._on_term), (signal.SIGHUP, self._on_term),
-                       (signal.SIGQUIT, self._on_term)):
+        # Ctrl+C always quits, as htop's does: a start with SIGINT ignored (a job of a shell
+        # without job control, `trap '' INT`) gets Python's KeyboardInterrupt for the session.
+        # Ctrl+Z suspends only where it may: SIGTSTP ignored stays ignored (nobody would
+        # resume us). A handler someone else installed is kept for SIGINT.
+        handlers = [(signal.SIGWINCH, self._on_winch), (signal.SIGTERM, self._on_term),
+                    (signal.SIGHUP, self._on_term), (signal.SIGQUIT, self._on_term)]
+        if signal.getsignal(signal.SIGTSTP) != signal.SIG_IGN:
+            handlers.append((signal.SIGTSTP, self._on_tstp))
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            handlers.append((signal.SIGINT, signal.default_int_handler))
+        for sig, h in handlers:
             try:
                 self._old_handlers[sig] = signal.signal(sig, h)
             except (ValueError, OSError):   # not the main thread: no signals, still raw
