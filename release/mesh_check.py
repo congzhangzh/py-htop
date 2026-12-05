@@ -156,6 +156,7 @@ def main() -> int:
             hello = ctl_json("hello")
         check("first frame", hello.get("frames", 0) >= 1,
               f"{time.monotonic() - t_up:.1f} s after the channel opened", fatal=True)
+        version = ctl_json("hello").get("version") or ""   # known once the first frame is drawn
 
         # -- wait for the child to be in the list (the first collections) ---------------------
         end, err = time.monotonic() + 30, ""

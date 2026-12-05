@@ -2,6 +2,8 @@
 
 Requests and answers:
   {"cmd": "hello"}                         -> {"pid", "version", "frames", "cols", "rows"}
+                                              version: null before the first frame (it costs
+                                              ~60 ms of importlib.metadata: never in a start)
   {"cmd": "screen"}                        -> {"rows": [...]}          (the screen as text)
   {"cmd": "state"}                         -> App.state_dict() + "menu_targets" (whom an open
                                               menu acts on; [] when none is open)
@@ -72,6 +74,7 @@ class Answerer:
     def __init__(self, app) -> None:
         self.app = app
         self.fresh_after: int | None = None     # the frame count a reader must wait for
+        self._version: str | None = None        # py_htop.version(), once, after frame 1
 
     def ready(self, req: Any, waited: float) -> bool:
         """False while a screen/state must wait for the frame after the last keys."""
@@ -92,9 +95,11 @@ class Answerer:
         app, cmd = self.app, req.get("cmd")
         if cmd == "hello":
             import os
-
-            from py_htop import version
-            return {"pid": os.getpid(), "version": version(), "frames": app.timings.frames,
+            frames = app.timings.frames
+            if self._version is None and frames >= 1:
+                from py_htop import version     # importlib.metadata: ~60 ms cold, so only
+                self._version = version()       # once the start (the first frame) is over
+            return {"pid": os.getpid(), "version": self._version, "frames": frames,
                     "cols": app.screen.cols, "rows": app.screen.rows}
         if cmd == "screen":
             return {"rows": [r.rstrip() for r in app.screen.text()]}

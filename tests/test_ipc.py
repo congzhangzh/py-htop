@@ -258,3 +258,18 @@ def test_close_leaves_no_thread(chan_dir):
         drive(app, server, client)
     left = [t.name for t in set(threading.enumerate()) - before if t.is_alive()]
     assert not left, left
+
+
+def test_hello_pays_no_version_lookup_before_the_first_frame(monkeypatch):
+    """hello is how a start is timed over the IPC: before frame 1 it must not import
+    importlib.metadata (~60 ms); afterwards the version is looked up once and kept."""
+    import py_htop
+    from py_htop.ipc.proto import Answerer
+    calls = []
+    monkeypatch.setattr(py_htop, "version", lambda: calls.append(1) or "py-htop 9.9")
+    app = make_app()
+    a = Answerer(app)
+    assert a.answer({"cmd": "hello"})["version"] is None and not calls
+    app.step()
+    assert a.answer({"cmd": "hello"})["version"] == "py-htop 9.9"
+    assert a.answer({"cmd": "hello"})["version"] == "py-htop 9.9" and len(calls) == 1
