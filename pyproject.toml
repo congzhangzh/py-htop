@@ -1,0 +1,57 @@
+[project]
+# On PyPI as py-htop (free on 2026-12-05). The import is py_htop, the command py-htop (and the
+# short pht). The version is set by release.yml: <YYYYMMDD>.<N>.
+name = "py-htop"
+version = "0.1.0"
+description = "py-htop: a plain htop in the terminal, for Linux, macOS and Windows"
+readme = "README.md"
+authors = [
+    { name = "Cong Zhang", email = "13283869+congzhangzh@users.noreply.github.com" }
+]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    # the fallback collector on every OS, and the process operations (signals, priority,
+    # suspend, affinity); the fast per-OS collectors read the kernel's table themselves
+    "psutil>=7",
+]
+
+[project.urls]
+Homepage = "https://github.com/congzhangzh/py-htop"
+Source = "https://github.com/congzhangzh/py-htop"
+Releases = "https://github.com/congzhangzh/py-htop/releases"
+Issues = "https://github.com/congzhangzh/py-htop/issues"
+
+[project.scripts]
+py-htop = "py_htop:main"          # `uvx py-htop` runs it
+pht = "py_htop:main"              # the same, short
+py-htop-ctl = "py_htop.ctl:main"  # the debug IPC client: screen as text, state, timings, keys
+
+[build-system]
+# setuptools, as py-screen: a C extension (a collector) can join later without a new backend
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["tests"]
+testpaths = ["tests"]
+# UTF-8 everywhere: a text open, read_text or subprocess that leaves out encoding= fails the
+# test (with PYTHONWARNDEFAULTENCODING=1, which CI and tests/conftest.py set)
+filterwarnings = ["error::EncodingWarning"]
