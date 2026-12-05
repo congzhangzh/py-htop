@@ -220,3 +220,20 @@ def test_ctl_drives_a_headless_py_htop(chan_dir, capsys):
             p.wait()
     assert ctl.main(["--pid", pid, "screen"]) == 2
     assert "no py-htop --ipc running" in capsys.readouterr().err
+
+
+def test_select_by_pid_then_keys_in_one_step(chan_dir):
+    app = make_app()
+    ops = app.ops
+    with ipc.serve(app) as server:
+        def client():
+            with ipc.Client(server.address) as c:
+                c.request({"cmd": "keys", "keys": ["N"]})
+                miss = c.request({"cmd": "keys", "select": 999999, "keys": ["f9"]})
+                bad = c.request({"cmd": "keys", "select": "12", "keys": []})
+                ok = c.request({"cmd": "keys", "select": 12, "keys": ["space", "f9"]})
+                return miss, bad, ok, c.request({"cmd": "state"})
+        miss, bad, ok, st = drive(app, server, client)
+    assert "error" in miss and "error" in bad and ok == {"ok": True, "n": 2}
+    assert st["selected_pid"] == 12 and st["tagged"] == [12]
+    assert [e for e in ops.log if e[0] == "send"] == [("send", 12, 15)]   # f9 hit 12 only

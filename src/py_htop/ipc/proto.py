@@ -7,6 +7,10 @@ Requests and answers:
   {"cmd": "timings"}                       -> Timings.as_dict()
   {"cmd": "keys", "keys": [{"key": "down"}, {"key": "d", "ctrl": true}, "C-d", ...]}
                                            -> {"ok": true, "n": <keys handled>}
+  {"cmd": "keys", "select": <pid>, "keys": [...]}  first selects that process's row, then the
+                                           keys, in the same poll: no refresh can move the
+                                           row between (F9 on exactly that pid). Not shown:
+                                           {"error"} and no key handled.
   {"cmd": "resize", "cols": 120, "rows": 40} -> {"ok": true}
 Anything wrong -> {"error": "<what>"}; the app never stops for a bad request.
 `screen` and `state` asked after `keys` or `resize` wait for the next frame drawn, so a client
@@ -102,6 +106,14 @@ class Answerer:
             if not isinstance(keys, list):
                 return {"error": "keys: a list of keys"}
             evs = [parse_key(k) for k in keys]       # all parsed before any is handled
+            if "select" in req:
+                pid = req["select"]
+                if not isinstance(pid, int) or isinstance(pid, bool):
+                    return {"error": "select: a pid"}
+                rows = [i for i, p in enumerate(app.visible) if p.pid == pid]
+                if not rows:
+                    return {"error": f"select: pid {pid} is not in the list"}
+                app.state.selected = rows[0]
             for ev in evs:
                 app.handle(ev)
             self.fresh_after = app.timings.frames + 1

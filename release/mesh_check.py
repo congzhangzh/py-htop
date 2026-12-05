@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""The integrated check for "ready to test": a real py-htop (the real collector and the real
+operations), headless, driven only through its IPC channel by py-htop-ctl, as the mesh drives
+one over ssh. On Linux, macOS and Windows alike; any Python 3 runs it (it imports no py_htop).
+
+Usage: release/mesh_check.py [py-htop command...]   (default: py-htop from PATH)
+  e.g. `python -m py_htop`, `.venv/bin/py-htop`, `bundle/bin/py-htop`, `py-htop.exe`; the
+  py-htop-ctl beside it (or `-m py_htop.ctl`) runs the server (`py-htop-ctl headless`) and
+  every check.
+Checks: the screen has the header and >= 10 process rows; P / M / N re-sort (the state says
+so, and N's rows go up by PID); a tagged row survives a refresh; F9 on a child this script
+started ends it; F9 on a process it may not touch (PID 1 on POSIX, not run as root; the
+System process, PID 4, on Windows) puts the reason in the footer and the app goes on;
+the timings show collect and draw ms; q ends it and its channel is gone.
+Safety: F9 is only ever sent with `select <pid>` in the same request (the row cannot move in
+between) and only while nothing is tagged, so it reaches exactly the pid named.
+Output: one JSON line of results. Exit 0 = every check passed, 1 = not.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+WIN = sys.platform == "win32"
+ENV = dict(os.environ, PYTHONUTF8="1", PY_HTOP_LANG="en")
+T0 = time.monotonic()
+checks: dict[str, dict] = {}
+
+
+class Stop(Exception):
+    """A check failed that later ones depend on."""
+
+
+def check(name: str, ok: bool, detail: str = "", fatal: bool = False) -> bool:
+    checks[name] = {"ok": bool(ok), "detail": detail[:500]}
+    if not ok and fatal:
+        raise Stop(name)
+    return bool(ok)
+
+
+def ctl_command(argv: list[str]) -> list[str]:
+    """py-htop-ctl for this py-htop command."""
+    if "-m" in argv and argv[argv.index("-m") + 1:][:1] == ["py_htop"]:
+        i = argv.index("-m")
+        return [*argv[:i], "-m", "py_htop.ctl"]
+    exe = shutil.which(argv[0] if argv else "py-htop")
+    if not exe:
+        sys.exit(f"mesh_check: no {argv[0] if argv else 'py-htop'} found")
+    d = os.path.dirname(exe)
+    ext = ".exe" if exe.lower().endswith(".exe") else ""
+    ctl = shutil.which("py-htop-ctl" + ext, path=d) or shutil.which("py-htop-ctl", path=d)
+    if not ctl:
+        sys.exit(f"mesh_check: no py-htop-ctl beside {exe}")
+    return [ctl]
+
+
+CTL = ctl_command(sys.argv[1:])
+SERVER_PID = 0
+
+
+def ctl(*args: str, timeout: float = 60) -> tuple[int, str, str]:
+    r = subprocess.run([*CTL, "--pid", str(SERVER_PID), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=ENV, timeout=timeout)
+    return r.returncode, r.stdout, r.stderr.strip()
+
+
+def ctl_json(*args: str) -> dict:
+    rc, out, err = ctl(*args)
+    if rc:
+        raise Stop(f"ctl {' '.join(args)}: rc {rc}: {err}")
+    return json.loads(out)
+
+
+def ctl_ok(*args: str) -> str:
+    rc, out, err = ctl(*args)
+    return "" if rc == 0 else f"rc {rc}: {err}"
+
+
+def process_rows(rows: list[str]) -> list[int]:
+    """The PIDs of the process rows, in screen order (the rows below the header)."""
+    head = next((i for i, r in enumerate(rows) if "PID" in r and "Command" in r), None)
+    if head is None:
+        return []
+    out = []
+    for r in rows[head + 1:]:
+        first = r.split()[:1]
+        if first and first[0].isdigit():
+            out.append(int(first[0]))
+    return out
+
+
+def screen() -> list[str]:
+    rc, out, err = ctl("screen")
+    if rc:
+        raise Stop(f"ctl screen: rc {rc}: {err}")
+    return out.splitlines()
+
+
+def tagged() -> list[int]:
+    return ctl_json("state").get("tagged", [])
+
+
+def main() -> int:
+    global SERVER_PID
+    base_py = getattr(sys, "_base_executable", None) or sys.executable  # not a venv launcher
+    child = subprocess.Popen([base_py, "-c", "import time\nwhile True: time.sleep(0.5)"])
+    server = subprocess.Popen([*CTL, "headless", "120x40", "--lang", "en", "--seconds", "300"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              encoding="utf-8", errors="replace", env=ENV)
+    address, version = "", ""
+    try:
+        # -- the server is up, on a channel of its own ---------------------------------------
+        box: dict = {}
+        t = threading.Thread(target=lambda: box.update(line=server.stdout.readline()),
+                             daemon=True)
+        t.start()
+        t.join(60)
+        line = box.get("line", "")
+        check("starts", line.startswith("py-htop ipc "),
+              line.strip() or (server.stderr.read() if server.poll() is not None else "no line"),
+              fatal=True)
+        _, _, spid, address = line.strip().split(" ", 3)
+        SERVER_PID = int(spid)
+        hello = ctl_json("hello")
+        version = hello.get("version", "")
+        check("hello", hello.get("pid") == SERVER_PID, json.dumps(hello))
+
+        # -- wait for the child to be in the list (the first collections) ---------------------
+        end, err = time.monotonic() + 30, ""
+        while time.monotonic() < end:
+            err = ctl_ok("select", str(child.pid))
+            if not err:
+                break
+            time.sleep(0.3)
+        check("child listed", not err, err or f"pid {child.pid}", fatal=True)
+
+        # -- the screen --------------------------------------------------------------------
+        rows = screen()
+        pids = process_rows(rows)
+        check("screen", any("PID" in r and "Command" in r for r in rows) and len(pids) >= 10,
+              f"{len(rows)} rows, {len(pids)} process rows")
+
+        # -- sorting -----------------------------------------------------------------------
+        got = {}
+        for key, want in (("P", "cpu"), ("M", "mem"), ("N", "pid")):
+            err = ctl_ok("keys", key)
+            st = ctl_json("state")
+            got[key] = (st.get("sort"), st.get("reverse"), err)
+        pids = process_rows(screen())
+        sorted_ok = (got["P"][0] == "cpu" and got["M"][0] == "mem" and got["N"][0] == "pid"
+                     and got["N"][1] is False and pids == sorted(pids) and len(pids) >= 10)
+        check("sort P M N", sorted_ok, f"{got}; N rows {pids[:5]}…")
+
+        # -- a tag survives a refresh --------------------------------------------------------
+        check("nothing tagged", tagged() == [], fatal=True)
+        err = ctl_ok("select", str(child.pid), "space")
+        first = tagged()
+        f0 = ctl_json("timings").get("frames", 0)
+        time.sleep(2.5)                              # the real collector refreshes each second
+        f1 = ctl_json("timings").get("frames", 0)
+        after = tagged()
+        check("tag survives refresh", first == after == [child.pid] and f1 > f0,
+              f"{err} tagged {first} -> {after}, frames {f0} -> {f1}")
+        ctl_ok("select", str(child.pid), "space")    # untag
+        check("untagged", tagged() == [], fatal=True)
+
+        # -- F9 on our own child ends it -----------------------------------------------------
+        err = ctl_ok("select", str(child.pid), "f9")
+        try:
+            code = child.wait(15)
+            ended = True
+        except subprocess.TimeoutExpired:
+            code, ended = None, False
+        msg = ctl_json("state").get("message", "")
+        check("F9 ends own child", not err and ended and not msg,
+              f"{err} exit {code}; footer {msg!r}")
+
+        # -- F9 on a process it may not touch: the reason, and the app goes on ----------------
+        target = 4 if WIN else 1
+        if not WIN and os.geteuid() == 0:
+            check("F9 refused with reason", True, "skipped: running as root, PID 1 would be hit")
+        else:
+            check("nothing tagged before refusal", tagged() == [], fatal=True)
+            err = ctl_ok("select", str(target), "f9")
+            st = ctl_json("state")
+            msg = st.get("message", "")
+            rows = screen()
+            alive = ctl_json("hello").get("pid") == SERVER_PID
+            check("F9 refused with reason",
+                  not err and bool(msg) and any(msg[:40] in r for r in rows) and alive
+                  and "Error" not in msg and "Traceback" not in msg,
+                  f"{err} pid {target}: footer {msg!r}")
+
+        # -- timings -----------------------------------------------------------------------
+        tim = ctl_json("timings")
+        check("timings", tim.get("collect_ms", 0) > 0 and tim.get("draw_ms", 0) > 0
+              and tim.get("frames", 0) > 0,
+              f"collect {tim.get('collect_ms', 0):.1f} ms, draw {tim.get('draw_ms', 0):.2f} ms, "
+              f"{tim.get('frames')} frames, {tim.get('collector')}")
+
+        # -- q ends it, the channel goes with it ---------------------------------------------
+        err = ctl_ok("keys", "q")
+        try:
+            rc = server.wait(30)
+        except subprocess.TimeoutExpired:
+            rc = None
+        rc2, _, err2 = ctl("hello")
+        gone = rc2 == 2 and (WIN or not os.path.exists(address))
+        check("q exits, channel gone", not err and rc == 0 and gone,
+              f"{err} exit {rc}; hello after: rc {rc2} {err2}")
+    except Stop as e:
+        checks.setdefault("stopped", {"ok": False, "detail": str(e)[:500]})
+    except Exception as e:                           # report it, as a check, in the one line
+        checks["stopped"] = {"ok": False, "detail": f"{type(e).__name__}: {e}"[:500]}
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        if server.poll() is None:
+            if SERVER_PID:
+                try:
+                    ctl("keys", "q", timeout=15)
+                except Exception:
+                    pass
+            try:
+                server.wait(10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+    ok = bool(checks) and all(c["ok"] for c in checks.values())
+    print(json.dumps({"ok": ok, "os": sys.platform, "version": version, "pid": SERVER_PID,
+                      "seconds": round(time.monotonic() - T0, 1), "checks": checks},
+                     ensure_ascii=False))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
