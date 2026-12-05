@@ -43,7 +43,7 @@ def psutil_totals() -> tuple[int, int] | None:
         return None
 
 
-EVERY = 1.0          # seconds between two reads of psutil's counters
+EVERY = 0.4          # seconds between two reads of psutil's counters: under --screen's 0.5 s between its two frames
 _last: tuple[tuple[int, int] | None, float] | None = None
 
 
@@ -52,7 +52,7 @@ def psutil_totals_cached(read=psutil_totals, now=time.monotonic) -> tuple[tuple[
 
     One psutil.net_io_counters(pernic=True) costs ~2.4 ms on Windows (CI's bench gate: the
     collector's lead over psutil fell from 423x to 59x when it ran on every refresh). The app
-    refreshes every 1.5 s, so a read per second keeps the meter right and the collector fast;
+    refreshes every 1.5 s, so a read every EVERY seconds keeps the meter right and the collector fast;
     collect.rates divides by the time between the two reads, not between the two snapshots."""
     global _last
     t = now()
