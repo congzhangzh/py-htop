@@ -639,3 +639,107 @@ def test_network_meter_drawn_and_not_drawn():
     sysi = SystemInfo(cpu_pct=[5.0], mem_total=1 << 30, uptime=59)
     app, _ = make(collector=OneShot([Proc(1, 0, "init", user="root")], sysi))
     assert "Network" not in text(app)
+
+
+# -- the GPU meters and the GPU% column -------------------------------------------------------
+def _gpu_app(gpus, size, procs=None, st_columns=None):
+    from py_htop.model import Gpu  # noqa: F401
+    sysi = SystemInfo(cpu_pct=[10.0, 20.0, 30.0, 40.0], mem_total=8 << 30, mem_used=1 << 30,
+                      uptime=59, gpus=gpus)
+    app, inp = make(size=size, collector=OneShot(
+        procs or [Proc(1, 0, "init", user="root"), Proc(2, 1, "x", user="me")], sysi))
+    return app, inp
+
+
+def _gpus():
+    from py_htop.model import Gpu
+    return [Gpu("NVIDIA GeForce RTX 5070", "nvidia", 23.5, int(1.2 * (1 << 30)), 8 << 30),
+            Gpu("AMD Radeon(TM) 610M Graphics", "amd", None, None, None)]
+
+
+def test_gpu_names_are_shortened():
+    from py_htop.ui.view import short_gpu
+    assert short_gpu("NVIDIA GeForce RTX 5070", "nvidia") == "NVIDIA RTX 5070"
+    assert short_gpu("AMD Radeon(TM) 610M Graphics", "amd") == "AMD 610M"
+    assert short_gpu("Intel(R) HD Graphics 500", "intel") == "Intel HD 500"
+    assert short_gpu("Apple M5", "apple") == "Apple M5"
+    assert short_gpu("Quadro P400", "nvidia") == "NVIDIA Quadro P400"
+    assert short_gpu("Mystery", "other") == "Mystery"
+
+
+def test_gpu_meters_wide_in_columns_three_and_four():
+    app, _ = _gpu_app(_gpus(), (200, 40))
+    rows = app.screen.text()
+    assert rows[0].index("GPU0[") >= 100 and "NVIDIA RTX 5070" in rows[0]   # column 3
+    assert "23.5%" in rows[0]
+    assert rows[1].index("VRAM[") >= 100 and "1.20G/8.00G" in rows[1]
+    c4 = rows[0].index("GPU1[")
+    assert c4 > rows[0].index("GPU0[") + 40 and "AMD 610M" in rows[0]      # column 4
+    assert "N/A" in rows[0][c4:]                                           # unknown use
+    assert not any("VRAM" in r[c4:] for r in rows[:6])                     # no memory known: no row
+    assert rows[0].lstrip().startswith("0[") and "Mem[" in text(app)        # CPU keeps the left
+    assert all(width(r) == 200 for r in rows)
+
+
+def test_gpu_meters_narrow_under_the_cpu_bars():
+    app, _ = _gpu_app(_gpus(), (100, 40))
+    rows = app.screen.text()
+    swp = next(i for i, r in enumerate(rows) if r.startswith("Swp["))
+    assert rows[swp + 1].startswith("GPU0[") and "23.5%" in rows[swp + 1]
+    assert rows[swp + 2].startswith("VRAM[") and "1.20G/8.00G" in rows[swp + 2]
+    assert rows[swp + 3].startswith("GPU1[") and "N/A" in rows[swp + 3]
+    assert "Uptime" in text(app)
+    assert "GPU1[" not in rows[0]
+
+
+def test_no_gpu_header_is_what_it_was():
+    for size in ((200, 40), (100, 40)):
+        app, _ = _gpu_app([], size)
+        body = text(app)
+        assert "GPU" not in body and "VRAM" not in body
+        assert app.layout["head_y"] == 5           # 2 core rows, Mem, Swp, 2 lines, a blank: as before
+
+
+def test_gpu_column_shown_only_when_there_are_gpus_and_a_gpu_pct():
+    both = [Proc(1, 0, "init", user="root", gpu_pct=12.34), Proc(2, 1, "x", user="me")]
+    app, _ = _gpu_app(_gpus(), (100, 30), both)
+    body = app.screen.text()
+    head = body[app.layout["head_y"]]
+    assert "GPU%" in head
+    col = head.index("GPU%")
+    y = app.layout["list_y"]
+    cells = {r.split()[0]: r[col:col + 4] for r in body[y:] if r.strip()}
+    assert cells["1"] == "12.3" and cells["2"].strip() == "-"            # None: a dash, not a 0
+    none = [Proc(1, 0, "init", user="root"), Proc(2, 1, "x", user="me")]
+    app, _ = _gpu_app(_gpus(), (100, 30), none)                          # macOS: no per-process data
+    assert "GPU%" not in app.screen.text()[app.layout["head_y"]]
+    app, _ = _gpu_app([], (100, 30), both)                               # no GPU on the box
+    assert "GPU%" not in app.screen.text()[app.layout["head_y"]]
+
+
+def test_gpu_column_listed_in_settings_is_always_drawn_and_saved():
+    from py_htop.ui import settings
+    app, _ = _gpu_app([], (100, 30))
+    assert settings.apply(app, {"columns": ["pid", "gpu", "command"]}) == []
+    assert "GPU%" not in app.screen.text()[app.layout["head_y"]]        # drawn at the next frame
+    app.step()
+    assert "GPU%" in app.screen.text()[app.layout["head_y"]]
+    rows = app.screen.text()[app.layout["list_y"]:app.layout["list_y"] + app.layout["list_rows"]]
+    assert any(r.split()[1:2] == ["-"] for r in rows if r.strip())    # PID, then GPU% "-" (unknown)
+    app.state.columns = ()
+    assert "gpu" not in [c.key for c in app_shown(app)]
+
+
+def app_shown(app):
+    from py_htop.ui.view import shown
+    return shown(app.state, app.snap)
+
+
+def test_sort_by_gpu_puts_unknown_last():
+    cell = columns.BY_KEY["gpu"]
+    assert cell.cell(Proc(1, 0, "a", gpu_pct=None), 0) == "-"
+    assert cell.cell(Proc(1, 0, "a", gpu_pct=7.5), 0) == "7.5"
+    ps = [Proc(1, 0, "a", gpu_pct=None), Proc(2, 0, "b", gpu_pct=5.0), Proc(3, 0, "c", gpu_pct=0.0)]
+    ps.sort(key=lambda p: cell.sort(p, 0), reverse=True)
+    assert [p.pid for p in ps] == [2, 3, 1]
+    assert cell.numeric

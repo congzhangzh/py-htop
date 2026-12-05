@@ -42,6 +42,7 @@ CATALOG = {
     "help.mouse": "点击一行选中它，点击列标题按它排序，滚轮滚动",
     "hdr.net": "网络: 接收 {rx}  发送 {tx}",
     "hdr.paused": "已暂停",
+    "hdr.gpu": "GPU{n}", "hdr.vram": "显存", "hdr.na": "无",
     "help.pause": "暂停或继续：冻结列表和仪表",
     "help.shots": "把屏幕 (w) 或完整进程表 (W) 存成文件",
     "help.save": "把当前视图存为默认（设置文件）",

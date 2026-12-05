@@ -47,6 +47,7 @@ CATALOG = {
     "help.mouse": "cliquer une ligne pour la choisir, un en-tête pour trier, molette pour défiler",
     "hdr.net": "Réseau : rx {rx}  tx {tx}",
     "hdr.paused": "EN PAUSE",
+    "hdr.gpu": "GPU{n}", "hdr.vram": "VRAM", "hdr.na": "N/D",
     "help.pause": "pause ou reprise : fige la liste et les jauges",
     "help.shots": "enregistrer l'écran (w) ou toute la table des processus (W) dans des fichiers",
     "help.save": "enregistrer cette vue comme défaut (fichier de réglages)",

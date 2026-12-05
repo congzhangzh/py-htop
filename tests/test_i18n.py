@@ -19,7 +19,7 @@ from py_htop.ui import settings
 
 EN = importlib.import_module("py_htop.lang.en").CATALOG
 # kept the same in every language on purpose: htop's column names and one-cell headers
-SAME = {"col.pid", "col.pri", "col.ni", "col.virt", "col.res", "col.s", "col.cpu", "col.mem",
+SAME = {"col.pid", "col.pri", "col.ni", "col.virt", "col.res", "col.s", "col.cpu", "col.gpu", "col.mem",
         "col.time", "pending", "menu.cpu", "key.setup"}
 
 

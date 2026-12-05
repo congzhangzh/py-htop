@@ -4,7 +4,7 @@ REVIEW = "source"
 CATALOG = {
     # the process list's columns (htop's own headers)
     "col.pid": "PID", "col.user": "USER", "col.pri": "PRI", "col.ni": "NI",
-    "col.virt": "VIRT", "col.res": "RES", "col.s": "S", "col.cpu": "CPU%",
+    "col.virt": "VIRT", "col.res": "RES", "col.s": "S", "col.cpu": "CPU%", "col.gpu": "GPU%",
     "col.mem": "MEM%", "col.time": "TIME+", "col.command": "Command",
     # the meters (a label before ": " is drawn in the label colour)
     "hdr.tasks": "Tasks: {tasks}, {threads} thr; {running} running",
@@ -53,6 +53,7 @@ CATALOG = {
     "help.mouse": "click a row to select it, a header to sort by it, wheel to scroll",
     "hdr.net": "Network: rx: {rx}  tx: {tx}",
     "hdr.paused": "PAUSED",
+    "hdr.gpu": "GPU{n}", "hdr.vram": "VRAM", "hdr.na": "N/A",
     "help.pause": "pause or resume: freeze the list and the meters",
     "help.shots": "save the screen (w) or the whole process table (W) to files",
     "help.save": "save this view as my default (settings file)",
