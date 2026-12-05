@@ -221,3 +221,28 @@ def test_extras_first_refresh_has_a_bigger_budget():
     # later refreshes: 3 ms fit one lookup (at 0 ms), the rest wait
     assert got[0] == ("u", "c") and got[1:] == [None, None, None]
     assert ex.inline == 8
+
+
+def test_bench_check_keeps_no_user_or_command_line_text():
+    """bench/collect_speed.py's result is committed as a baseline: a mismatch must not carry the
+    user name or the command line (it once carried a Windows laptop's app paths)."""
+    import importlib.util
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parent.parent / "bench" / "collect_speed.py"
+    spec = importlib.util.spec_from_file_location("collect_speed_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    start = _psutil_start()
+    me = os.getpid()
+    own = Snapshot([Proc(me, os.getppid(), "x", user="SECRET-USER-a1",
+                         cmdline="C:\\Program Files\\SECRET-VENDOR\\app.exe --token SECRET-b2",
+                         start_time=start)], SystemInfo(), 0.0)
+    ref = Snapshot([Proc(me, os.getppid(), "x", user="OTHER\\SECRET-USER-c3", start_time=start)],
+                   SystemInfo(), 0.0)
+    res = mod.check(own, ref)
+    text = json.dumps(res, ensure_ascii=False)
+    assert res["both"] == 1 and res["user"] == 0 and res["cmdline"] == 0
+    assert {e["field"] for e in res["examples"]} == {"user", "cmdline"}
+    assert "SECRET" not in text and getpass.getuser() not in text, text
+    assert all(set(e) == {"pid", "field", "own_len", "psutil_len"} for e in res["examples"])
