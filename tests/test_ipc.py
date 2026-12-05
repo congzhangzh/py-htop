@@ -273,3 +273,35 @@ def test_hello_pays_no_version_lookup_before_the_first_frame(monkeypatch):
     app.step()
     assert a.answer({"cmd": "hello"})["version"] == "py-htop 9.9"
     assert a.answer({"cmd": "hello"})["version"] == "py-htop 9.9" and len(calls) == 1
+
+
+def test_hello_counts_the_cpus():
+    from py_htop.ipc.proto import Answerer
+    app = make_app()
+    a = Answerer(app)
+    assert a.answer({"cmd": "hello"})["cpus"] is None          # no snapshot yet
+    app.step()
+    assert a.answer({"cmd": "hello"})["cpus"] == len(app.snap.system.cpu_pct) > 0
+
+
+def test_mesh_check_reads_the_cpu_meters():
+    """release/mesh_check.py's meter parser against the view's two forms, drawn by the app."""
+    import importlib.util
+    import pathlib
+    from dataclasses import replace
+    path = pathlib.Path(__file__).resolve().parent.parent / "release" / "mesh_check.py"
+    spec = importlib.util.spec_from_file_location("mesh_check", path)
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+    for n, size in ((4, (120, 40)), (32, (120, 40)), (256, (100, 30)), (1, (80, 24))):
+        col = FakeCollector(n=40)
+        real = col.collect
+
+        def collect(real=real, n=n):
+            snap = real()
+            return replace(snap, system=replace(snap.system, cpu_pct=[12.5] * n))
+        col.collect = collect
+        app = App(col, FakeOps(), ScriptedInput(size=size), None, PLAIN, interval=0.0)
+        app.step()
+        assert mc.meter_cores(app.screen.text()) == list(range(n)), (n, app.screen.text()[:8])
+    assert mc.meter_cores(["  0[||  3.0%   1[|  2.0%", "Mem[|| 1G/2G]", " PID USER Command"]) == [0, 1]

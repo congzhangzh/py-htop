@@ -1,7 +1,8 @@
 """The IPC protocol: one JSON object per line each way (debug.py's docstring is the contract).
 
 Requests and answers:
-  {"cmd": "hello"}                         -> {"pid", "version", "frames", "cols", "rows"}
+  {"cmd": "hello"}                         -> {"pid", "version", "frames", "cols", "rows", "cpus"}
+                                              cpus: the cores in the last snapshot (null before)
                                               version: null before the first frame (it costs
                                               ~60 ms of importlib.metadata: never in a start)
   {"cmd": "screen"}                        -> {"rows": [...]}          (the screen as text)
@@ -99,8 +100,10 @@ class Answerer:
             if self._version is None and frames >= 1:
                 from py_htop import version     # importlib.metadata: ~60 ms cold, so only
                 self._version = version()       # once the start (the first frame) is over
+            snap = app.snap
             return {"pid": os.getpid(), "version": self._version, "frames": frames,
-                    "cols": app.screen.cols, "rows": app.screen.rows}
+                    "cols": app.screen.cols, "rows": app.screen.rows,
+                    "cpus": len(snap.system.cpu_pct) if snap is not None else None}
         if cmd == "screen":
             return {"rows": [r.rstrip() for r in app.screen.text()]}
         if cmd == "state":
