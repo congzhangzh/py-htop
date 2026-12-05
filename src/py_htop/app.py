@@ -58,6 +58,7 @@ class App:
         self.menu_items: list = []   # the open menu's entries (keys.py fills it)
         self.menu_targets: list[int] = []  # the pids a menu acts on, fixed when it opened
         self.affinity: list[bool] = []
+        self.pid_cells = 7           # the PID column's width (view.py sizes it per frame)
         self._next_collect = 0.0
         self._dirty = False          # handle() was called (keys from the input or the IPC)
         self._cpu_mark = (time.monotonic(), time.process_time())
