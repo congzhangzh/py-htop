@@ -1,5 +1,5 @@
 """A tiny terminal for the tests: applies the bytes our renderers write (CUP CUF CUD CHA CR LF
-EL ED SGR, text by grapheme cluster with the same widths, pending wrap at the last column) to a
+EL ECH ED SGR, text by grapheme cluster with the same widths, pending wrap at the last column) to a
 grid, so a test can check that the terminal ends up showing exactly the Screen."""
 from __future__ import annotations
 
@@ -93,6 +93,15 @@ class VTSim:
             assert not nums or nums[0] == 0
             for x in range(self.x, self.cols):
                 self.chars[self.y][x] = " "
+                self.sgr[self.y][x] = self.cur
+        elif f == "X":                      # ECH: erase n cells from the cursor, no move
+            row, end = self.chars[self.y], min(self.x + n, self.cols)
+            if row[self.x] == "" and self.x > 0:
+                row[self.x - 1] = " "           # the head of a wide char cut in half
+            if end < self.cols and row[end] == "":
+                row[end] = " "                  # a tail left without its head
+            for x in range(self.x, end):
+                row[x] = " "
                 self.sgr[self.y][x] = self.cur
         elif f == "J":
             assert nums == [2]
