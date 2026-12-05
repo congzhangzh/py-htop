@@ -47,6 +47,7 @@ def available() -> bool:
 class LinuxCollector:
     name = "linux"
     want_threads = False       # the app sets it while H shows the threads
+    want_conns = False         # the app sets it while the Network tab (the sockets) is shown
 
     def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0,
                  keep_open: bool = True, proc: str = "/proc", gpus: Gpus | None = None):
@@ -316,6 +317,11 @@ class LinuxCollector:
         system.tasks, system.threads = len(procs), threads_total
         system.running = sum(p.state == "R" for p in procs)
         self.gpus.fill(procs, system)
+        if self.want_conns:                # the Network tab is shown: its sockets (nothing otherwise)
+            from py_htop.collect import conns
+            if getattr(self, "_conns", None) is None:
+                self._conns = conns.Conns("linux", conns.LinuxConns(self._proc, diag=self._list_nics).read)
+            self._conns.fill(system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 

@@ -24,6 +24,10 @@ every area at once. Each area's tests run headless (no terminal) on every OS.
   GPU data is optional (`collect/gpu.py`): `SystemInfo.gpus` (a `Gpu` per GPU: name, vendor, util %, memory; empty
   when there is none) and `Proc.gpu_pct` (None = unknown; macOS has none per process). A missing GPU, driver,
   library or permission gives nothing, never an error; `PY_HTOP_NO_GPU=1` turns it off.
+  Sockets are optional data too (`collect/conns.py`): `SystemInfo.conns` (a `Conn` per socket: protocol, both ends,
+  state, owner pid or None, bytes in/out or None) is read only while the collector's `want_conns` is True (the app sets
+  it while the Network tab is shown); otherwise nothing runs. `conns_why` says what is missing ("root": an owner needs
+  root, "own": only this user's processes, "none": the OS gave nothing), `conns_bytes_why` why the bytes are None.
   `rates(prev, cur)` fills CPU %; collectors don't. `fake` is the stand-in (`--fake`, `PY_HTOP_FAKE_N`).
 - **ops**: every operation returns `Result(pid, ok, reason, detail)`, never raises on a refusal;
   `Reason` values are i18n keys (`ops.*`). `FakeOps` refuses pids divisible by 7 as another user's.

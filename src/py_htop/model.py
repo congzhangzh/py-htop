@@ -61,6 +61,22 @@ class Nic:
 
 
 @dataclass(slots=True)
+class Conn:
+    """One socket, for the Connections tab; read only while a collector's want_conns is on."""
+    proto: str                   # tcp tcp6 udp udp6
+    laddr: str
+    lport: int
+    raddr: str = ""              # "" (and port 0): not connected
+    rport: int = 0
+    state: str = ""              # ESTABLISHED LISTEN TIME_WAIT ...; "" for UDP, which has none
+    pid: int | None = None       # the owning process; None: not known (another user's: needs root)
+    rx: int | None = None        # bytes received / sent on this connection (Linux TCP, from the kernel's
+    tx: int | None = None        # tcp_info); None: not given (UDP, Windows, macOS)
+    rx_rate: float | None = None   # bytes/s, filled by collect.rates from two snapshots
+    tx_rate: float | None = None
+
+
+@dataclass(slots=True)
 class Gpu:
     """One GPU's meter. A field the OS or driver does not give is None; no GPU, no Gpu."""
     name: str
@@ -91,6 +107,10 @@ class SystemInfo:
                                  # than the snapshot (psutil's, read at most once a second); 0: the snapshot's
     gpus: list[Gpu] = field(default_factory=list)         # empty: no GPU known (optional data)
     nics: list[Nic] = field(default_factory=list)         # the Network tab's rows; empty: not known
+    conns: list[Conn] | None = None   # the Connections tab's rows; None: not read (want_conns off)
+    conns_why: str = ""          # what is missing from conns: "root" (some pids need root), "own" (only
+                                 # this user's processes' sockets), "none" (the OS gave nothing), "" (all)
+    conns_bytes_why: str = ""    # why Conn.rx/tx are None: "admin" (Windows), "os" (not given), "" (given)
 
 
 @dataclass(slots=True)

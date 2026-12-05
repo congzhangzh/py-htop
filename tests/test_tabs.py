@@ -58,13 +58,13 @@ def click_tab(app, inp, tab):
 
 def test_the_bar_and_tab_cycles():
     app, inp = make()
-    assert rows(app)[app.layout["tab_y"]].split() == ["Processes", "I/O", "Network"]
+    assert rows(app)[app.layout["tab_y"]].split() == ["Processes", "I/O", "Network", "Adapters"]
     assert app.layout["head_y"] == app.layout["tab_y"] + 1 and app.state_dict()["tab"] == "processes"
     seen = []
-    for _ in range(4):
+    for _ in range(5):
         press(app, inp, "tab")
         seen.append(app.state.tab)
-    assert seen == ["io", "network", "processes", "io"]
+    assert seen == ["io", "conns", "network", "processes", "io"]
     press(app, inp, Key("tab", shift=True))
     assert app.state.tab == "processes"
 
@@ -87,6 +87,8 @@ def test_y_saves_the_tab_and_the_next_start_reads_it():
     assert again.state.tab == "processes"           # a new App starts on Processes ...
     again.load_settings()                           # ... and the settings file moves it
     assert again.state.tab == "io"
+    again.load_settings({"tab": "conns"})
+    assert again.state.tab == "conns"
     again.load_settings({"tab": "nope"})
     assert "tab" in again.state.message
 
@@ -124,7 +126,7 @@ def test_io_columns_dash_reason_and_sort():
     press(app, inp, Mouse(x0, app.layout["head_y"], "press"))
     assert app.state.io_sort == "rtotal" and app.visible[0].pid == 4
     assert app.state.sort == "cpu"
-    press(app, inp, "tab", "tab")
+    press(app, inp, "tab", "tab", "tab")
     assert app.state.tab == "processes" and app.state.sort == "cpu"
 
 
@@ -150,7 +152,7 @@ def test_network_rows():
             Nic("wlan0", [], False, 0, 0, 0.0, 0.0, None),
             Nic("tun0", ["2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff", "a", "b"], None, 1, 1)]
     app, inp = make(One([Proc(1, 0, "a", user="x")], nics))
-    press(app, inp, "tab", "tab")
+    press(app, inp, "tab", "tab", "tab")
     r = rows(app)
     y = app.layout["head_y"]
     for col in ("Interface", "Address", "State", "RX/s", "TX/s", "RX", "TX", "Speed"):
@@ -168,7 +170,7 @@ def test_network_selection_is_its_own_and_process_keys_are_ignored():
     app, inp = make()
     press(app, inp, "down", "down")
     sel = app.state.selected
-    press(app, inp, "tab", "tab")
+    press(app, inp, "tab", "tab", "tab")
     assert app.state_dict()["selected_nic"] == "lo" and app.state_dict()["selected_pid"] is None
     press(app, inp, "down")
     assert app.state_dict()["selected_nic"] == "eth0"
@@ -178,7 +180,7 @@ def test_network_selection_is_its_own_and_process_keys_are_ignored():
     assert app.state_dict()["selected_nic"] == "lo"
     for k in ("space", "f9", "k", "f7", "f6", "f4", "t", "a", "u", "P", "I"):
         press(app, inp, k)
-        assert "Not on the Network tab" in rows(app)[app.layout["fkeys_y"]], k
+        assert "Not on the Adapters tab" in rows(app)[app.layout["fkeys_y"]], k
         assert app.state.mode == "list" and not app.state.tagged and not app.state.tree
     press(app, inp, "tab")
     assert app.state.selected == sel and app.state.tab == "processes"
@@ -187,11 +189,11 @@ def test_network_selection_is_its_own_and_process_keys_are_ignored():
 def test_global_keys_and_the_header_are_the_same_on_every_tab():
     app, inp = make(One([Proc(i, 0, "p", user="u") for i in range(1, 20)]))
     heads = []
-    for _ in range(3):
+    for _ in range(4):
         heads.append(rows(app)[:app.layout["tab_y"]])
         press(app, inp, "tab")
-    assert heads[0] == heads[1] == heads[2] and len(heads[0]) >= 4
-    press(app, inp, "tab", "tab", "f1")             # help from the Network tab
+    assert heads[0] == heads[1] == heads[2] == heads[3] and len(heads[0]) >= 4
+    press(app, inp, "tab", "tab", "tab", "f1")             # help from the Adapters tab
     assert app.state.mode == "help" and "Tab" in "\n".join(rows(app))
     press(app, inp, "x")
     press(app, inp, "Z")
@@ -203,7 +205,7 @@ def test_the_tab_bar_in_every_language(lang):
     i18n.set_lang(lang)
     app, inp = make()
     bar = rows(app)[app.layout["tab_y"]]
-    assert i18n.t("tab.network") in bar and all(width(r) == 120 for r in rows(app))
+    assert i18n.t("tab.network") in bar and i18n.t("tab.conns") in bar and all(width(r) == 120 for r in rows(app))
 
 
 def test_fake_fills_the_io_and_the_nics():

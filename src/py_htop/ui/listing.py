@@ -2,8 +2,8 @@
 (F6, P/M/T/N, I, a click on a header) and the tree (F5/t, folded with - and +)."""
 from __future__ import annotations
 
-from py_htop.model import Proc, Thread
-from py_htop.ui.columns import ALL_BY_KEY, BY_KEY
+from py_htop.model import Conn, Proc, Thread
+from py_htop.ui.columns import ALL_BY_KEY, BY_KEY, CONN_BY_KEY, endpoint
 
 
 class ThreadRow:
@@ -32,9 +32,50 @@ def thread_rows(p: Proc, prefix: str) -> list[ThreadRow]:
     return [ThreadRow(p, th, prefix) for th in p.thread_list or ()]
 
 
+class ConnRow:
+    """A socket's row (the Network tab). It stands in the visible list where a Proc does: its `pid` is
+    its owner's (None: not known, and an operation on it is refused with the reason)."""
+    __slots__ = ("conn", "name")
+
+    def __init__(self, conn: Conn, name: str):
+        self.conn, self.name = conn, name
+
+    @property
+    def pid(self) -> int | None:
+        return self.conn.pid
+
+    cmdline = None
+    denied = False
+    user = None
+
+
+def conn_text(r: ConnRow) -> str:
+    """What search and filter look at: protocol, both endpoints, state, pid, process name."""
+    c = r.conn
+    return " ".join((c.proto, endpoint(c.laddr, c.lport, 99), endpoint(c.raddr, c.rport, 99), c.state,
+                     "" if c.pid is None else str(c.pid), r.name)).lower()
+
+
+def conn_rows(conns: list[Conn], procs: list[Proc], sort: str, reverse: bool,
+              filter: str = "") -> list[ConnRow]:
+    """The sockets to draw: each with its owner's name, filtered (a port matches either end), sorted
+    (ties by local port, then address, so equal rows do not swap between frames)."""
+    names = {p.pid: p.name for p in procs}
+    rows = [ConnRow(c, names.get(c.pid, "") if c.pid is not None else "") for c in conns]
+    if filter:
+        f = filter.lower()
+        rows = [r for r in rows if f in conn_text(r)]
+    col = CONN_BY_KEY.get(sort, CONN_BY_KEY["local"])
+    rows.sort(key=lambda r: (r.conn.proto, r.conn.lport, r.conn.laddr, r.conn.rport, r.conn.raddr))
+    rows.sort(key=lambda r: col.sort(r, 0), reverse=reverse)
+    return rows
+
+
 def matches(p: Proc, text: str) -> bool:
     """A case-insensitive match on the name or the command line (search and filter)."""
     t = text.lower()
+    if isinstance(p, ConnRow):
+        return t in conn_text(p)
     return t in p.name.lower() or t in (p.cmdline or "").lower()
 
 

@@ -10,7 +10,10 @@ $XDG_CONFIG_HOME/py-htop/settings.toml (default ~/.config). It holds:
     tree = false
     threads = false      # H: user threads under their process
     columns = ["pid", "user", "cpu", "command"]   # shown, in table order (default: all)
-    tab = "io"           # the tab at start: processes, io or network (Tab cycles)
+    tab = "io"           # the tab at start: processes, io, conns (shown as Network) or network (shown as
+                         # Adapters: the name a saved view has always used for the interfaces)
+    conn_columns = ["proto", "local", "remote", "cstate", "cpid", "process", "crxs", "ctxs", "crx", "ctx"]
+    conn_sort = "local"  # the Network tab's own sort, and conn_reverse its direction
     shots_dir = "~/shots"   # where Save Info (w) puts its dated folders (default: the current directory)
 
 A missing or broken file is no settings at all: the program never fails to start over it (a
@@ -22,7 +25,7 @@ from __future__ import annotations
 import os
 import sys
 
-TABS = ("processes", "io", "network")
+TABS = ("processes", "io", "conns", "network")
 
 # os.path, not pathlib: pathlib costs ~4 ms of the start (the target is 300 ms to the first frame)
 
@@ -66,7 +69,7 @@ def load_checked(env: dict[str, str] | None = None) -> tuple[dict, bool]:
 
 def apply(app, data: dict) -> list[str]:
     """Put the settings into the app's state; returns the names of the entries it could not use."""
-    from py_htop.ui.columns import BY_KEY, COLUMNS
+    from py_htop.ui.columns import BY_KEY, COLUMNS, CONN_BY_KEY, CONN_COLUMNS
     st, bad = app.state, []
     if "delay" in data:
         d = data["delay"]
@@ -92,6 +95,23 @@ def apply(app, data: dict) -> list[str]:
             st.columns = tuple(c.key for c in COLUMNS if c.key in cols)
         else:
             bad.append("columns")
+    if "conn_columns" in data:
+        cols = data["conn_columns"]
+        if isinstance(cols, list) and cols and all(c in CONN_BY_KEY for c in cols):
+            st.conn_columns = tuple(c.key for c in CONN_COLUMNS if c.key in cols)
+        else:
+            bad.append("conn_columns")
+    if "conn_sort" in data:
+        if data["conn_sort"] in CONN_BY_KEY:
+            st.conn_sort = data["conn_sort"]
+            st.conn_reverse = CONN_BY_KEY[st.conn_sort].numeric
+        else:
+            bad.append("conn_sort")
+    if "conn_reverse" in data:
+        if isinstance(data["conn_reverse"], bool):
+            st.conn_reverse = data["conn_reverse"]
+        else:
+            bad.append("conn_reverse")
     if "tab" in data:
         if data["tab"] in TABS:
             st.tab = data["tab"]
@@ -124,6 +144,9 @@ def save(app, env: dict[str, str] | None = None) -> str:
     from py_htop.ui.view import shown
     new = {"delay": max(1, round(app.interval * 10)), "sort": st.sort, "reverse": st.reverse,
            "tree": st.tree, "threads": st.threads, "tab": st.tab, "columns": list(st.columns or tuple(c.key for c in shown(st, app.snap)))}
+    new["conn_sort"], new["conn_reverse"] = st.conn_sort, st.conn_reverse
+    if st.conn_columns:
+        new["conn_columns"] = list(st.conn_columns)
     if app.shots_dir:
         new["shots_dir"] = app.shots_dir
     p = path(env)

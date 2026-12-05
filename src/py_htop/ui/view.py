@@ -14,7 +14,8 @@ from py_htop.i18n import t
 from py_htop.term.screen import Style
 from py_htop.term.text import fit, width
 from py_htop.ui import listing
-from py_htop.ui.columns import (ALL_BY_KEY, COLUMNS, DENIED_COLS, IO_COLUMNS, NIC_COLUMNS,
+from py_htop.ui.columns import (ALL_BY_KEY, COLUMNS, CONN_COLUMNS, CONN_DEFAULT, DENIED_COLS, IO_COLUMNS,
+                                NIC_COLUMNS,
                                 pct, pid_width, time_plus)
 from py_htop.ui.columns import width as col_width
 
@@ -54,7 +55,9 @@ FKEYS = {
                  ("Esc", "key.cancel", "esc")],
 }
 
-TABS = (("processes", "tab.processes"), ("io", "tab.io"), ("network", "tab.network"))
+# conns = the sockets (labelled Network), network = the interfaces (labelled Adapters; its key is the one
+# a saved view has always had)
+TABS = (("processes", "tab.processes"), ("io", "tab.io"), ("conns", "tab.conns"), ("network", "tab.network"))
 
 HELP = [("↑ ↓ PgUp PgDn Home End", "help.move"), ("Tab", "help.tabs"),
         ("← → ^A ^E", "help.hscroll"), ("Space", "help.tag"), ("U", "help.untag"),
@@ -299,11 +302,16 @@ def shown(st, snap=None) -> list:
 
 def active(st, snap=None) -> list:
     """The columns of the list on the current tab (Processes: shown(); I/O: its own)."""
+    if st.tab == "conns":
+        keys = st.conn_columns or CONN_DEFAULT
+        return [c for c in CONN_COLUMNS if c.key in keys]
     return IO_COLUMNS if st.tab == "io" else shown(st, snap)
 
 
 def sort_of(st) -> tuple[str, bool]:
     """The sort column and direction of the current list tab."""
+    if st.tab == "conns":
+        return st.conn_sort, st.conn_reverse
     return (st.io_sort, st.io_reverse) if st.tab == "io" else (st.sort, st.reverse)
 
 
@@ -363,6 +371,43 @@ def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
         if x >= s.cols:
             break
     return spans
+
+
+_CONN_STATE = {"LISTEN": Style(fg=GREEN, bold=True), "ESTABLISHED": Style(),
+               "TIME_WAIT": DIM, "CLOSE_WAIT": Style(fg=YELLOW), "SYN_SENT": Style(fg=YELLOW),
+               "SYN_RECV": Style(fg=YELLOW)}
+
+
+def conn_reason(app: "App") -> str:
+    """Why the selected socket has no owner we can act on."""
+    snap = app.snap
+    why = snap.system.conns_why if snap else ""
+    return t("foot.conn_root") if why == "root" else t("foot.conn_own") if why == "own" else t("foot.conn_none")
+
+
+def _conn_row(app: "App", y: int, r, selected: bool) -> None:
+    """One socket: protocol, both ends, state, owner pid and process (and the optional bytes)."""
+    s, st = app.screen, app.state
+    c = r.conn
+    tagged = c.pid is not None and c.pid in st.tagged
+    base = SEL if selected else TAG if tagged else DIM if c.pid is None else Style()
+    if selected:
+        s.put(0, y, " " * s.cols, SEL)
+    x = -st.hscroll
+    for col in active(st, app.snap):
+        text = col.cell(r, 0)
+        cw = col_width(col, app.pid_cells)
+        if col.key == "process":
+            app.layout["cmd_x"] = x + st.hscroll
+            s.put(x, y, fit(text, max(s.cols - x, 0)), base)
+            return
+        style = base
+        if col.key == "cstate" and not selected and not tagged:
+            style = _CONN_STATE.get(c.state, base) if c.pid is not None else DIM
+        s.put(x, y, fit(text, cw, col.align), style)
+        s.put(x + cw, y, " ", base)
+        x += cw + 1
+    app.layout["cmd_x"] = x + st.hscroll
 
 
 def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> None:
@@ -454,6 +499,8 @@ def selected_cells(app: "App") -> int:
     if not 0 <= st.selected < len(app.visible) or "cmd_x" not in app.layout:
         return 0
     p = app.visible[st.selected]
+    if isinstance(p, listing.ConnRow):
+        return app.layout["cmd_x"] + width(p.name or "-")
     if st.tab == "processes" and st.columns and "command" not in st.columns:
         return app.layout["cmd_x"]            # no Command column: the row ends where it began
     return app.layout["cmd_x"] + width(command_text(p, app.layout.get("prefix", {}).get(p.pid, "")))
@@ -510,6 +557,8 @@ def foot_plan(app: "App") -> tuple[int, int, int]:
         return n
     note = _note(app, reason=False)
     extra = width(note) + 2 if note else 0                       # the note keeps its place
+    if st.tab == "conns":    # the selected socket's reason comes and goes: room for the longest
+        extra += max(width(t("foot.conn_root")), width(t("foot.conn_none"))) + 2
     if st.tab == "io":       # the selected row's reason comes and goes as the selection moves: room for
         extra += max(width(t("foot.io_denied")), width(t("foot.io_na"))) + 2   # the longest, so the bar never jumps
     room = s.cols - fend - 1 - extra
@@ -531,6 +580,9 @@ def thread_note(app: "App") -> str:
     """With H on and a thread row selected: that F7 F8 F9 a act on its process; with a process whose
     threads could not be read: that they could not."""
     st = app.state
+    if st.tab == "conns" and 0 <= st.selected < len(app.visible):     # a socket acts on its owner
+        pid = app.visible[st.selected].pid
+        return t("foot.conn_proc", pid=pid) if pid is not None else ""
     if st.tab != "processes" or not st.threads or not 0 <= st.selected < len(app.visible):
         return ""
     sel = app.visible[st.selected]
@@ -547,6 +599,14 @@ def _note(app: "App", reason: bool = True) -> str:
         why = io_reason(app.visible[st.selected])
         if why:
             notes.append(why)
+    if st.tab == "conns" and app.snap is not None and app.snap.system.conns is not None:
+        sy = app.snap.system
+        if sy.conns_why == "own":
+            notes.append(t("foot.conn_own"))
+        elif reason and 0 <= st.selected < len(app.visible) and app.visible[st.selected].pid is None:
+            notes.append(conn_reason(app))
+        if sy.conns_bytes_why and any(c.key in ("crx", "ctx", "crxs", "ctxs") for c in active(st, app.snap)):
+            notes.append(t("foot.conn_bytes_admin" if sy.conns_bytes_why == "admin" else "foot.conn_bytes_os"))
     if st.filter:
         notes.append(t("foot.filtered", text=st.filter))
     if st.user is not None:
@@ -719,9 +779,15 @@ def draw(app: "App") -> None:
     y += 1
     mem_total = snap.system.mem_total if snap else 0
     sort, reverse = sort_of(st)
-    vis, prefix = listing.visible(snap.procs if snap else [], sort, reverse, st.filter,
-                                  st.user, st.tree, st.folded, mem_total,
-                                  st.threads and st.tab == "processes")
+    if st.tab == "conns":
+        conns = snap.system.conns if snap else None
+        vis, prefix = listing.conn_rows(conns or [], snap.procs if snap else [], sort, reverse, st.filter), {}
+        if not vis:
+            s.put(1, y, t("net.no_conns" if not st.filter else "net.no_match"), DIM)
+    else:
+        vis, prefix = listing.visible(snap.procs if snap else [], sort, reverse, st.filter,
+                                      st.user, st.tree, st.folded, mem_total,
+                                      st.threads and st.tab == "processes")
     app.visible = vis
     rows = max(s.rows - y - foot_plan(app)[0], 1)
     app.layout["list_y"], app.layout["list_rows"] = y, rows
@@ -742,7 +808,9 @@ def draw(app: "App") -> None:
     st.top = max(0, min(st.top, max(len(vis) - rows, 0)))
     app.layout["prefix"] = prefix
     for i, p in enumerate(vis[st.top:st.top + rows]):
-        if isinstance(p, listing.ThreadRow):
+        if isinstance(p, listing.ConnRow):
+            _conn_row(app, y + i, p, st.top + i == st.selected)
+        elif isinstance(p, listing.ThreadRow):
             _thread_row(app, y + i, p, st.top + i == st.selected)
         else:
             _row(app, y + i, p, prefix.get(p.pid, ""), st.top + i == st.selected, mem_total)
