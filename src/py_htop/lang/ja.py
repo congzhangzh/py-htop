@@ -42,6 +42,7 @@ CATALOG = {
     "help.mouse": "行をクリックで選択、列見出しをクリックで並べ替え、ホイールでスクロール",
     "hdr.net": "ネットワーク: 受信 {rx}  送信 {tx}",
     "hdr.paused": "一時停止中",
+    "hdr.gpu": "GPU{n}", "hdr.vram": "VRAM", "hdr.na": "N/A",
     "help.pause": "一時停止と再開：リストとメーターを固定",
     "help.shots": "画面 (w) またはプロセス表全体 (W) をファイルに保存",
     "help.save": "この表示を既定として保存（設定ファイル）",

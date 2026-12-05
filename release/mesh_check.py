@@ -66,12 +66,12 @@ def ctl_command(argv: list[str]) -> list[str]:
 CTL: list[str] = []                                  # set by main(): importable for tests
 SERVER_PID = 0
 _RANGE = re.compile(r"(?<![\d.\-])(\d+)-(\d+)\[")
-_ONE = re.compile(r"(?<![\d.\-])(\d+)\[")
+_ONE = re.compile(r"(?<![\w.\-])(\d+)\[")
 
 
 def meter_cores(rows: list[str]) -> list[int]:
     """The core numbers the CPU meters show, above the process header: `17[` is one core,
-    `0-63[` (the compact form) cores 0 to 63. Sorted, repeats kept (so a double shows)."""
+    `0-63[` (the compact form) cores 0 to 63; `GPU0[` is a GPU meter, not a core. Sorted, repeats kept (so a double shows)."""
     head = next((i for i, r in enumerate(rows) if "PID" in r and "Command" in r), len(rows))
     cores: list[int] = []
     for r in rows[:head]:

@@ -77,6 +77,8 @@ COLUMNS: list[Column] = [
     Column("s", "col.s", 1, "<", lambda p, _: p.state[:1], lambda p, _: p.state, numeric=False),
     Column("cpu", "col.cpu", 5, ">", lambda p, _: pct(p.cpu_pct), lambda p, _: p.cpu_pct),
     Column("mem", "col.mem", 5, ">", lambda p, t: pct(_mem_pct(p, t)), lambda p, _: p.rss),
+    Column("gpu", "col.gpu", 5, ">", lambda p, _: "—" if p.gpu_pct is None else pct(p.gpu_pct),
+           lambda p, _: -1.0 if p.gpu_pct is None else p.gpu_pct),
     Column("time", "col.time", 9, ">", lambda p, _: time_plus(p.cpu_time),
            lambda p, _: p.cpu_time),
     Column("command", "col.command", 0, "<", lambda p, _: p.cmdline or p.name,

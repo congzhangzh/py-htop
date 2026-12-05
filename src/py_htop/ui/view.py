@@ -114,14 +114,22 @@ def _bar(app: "App", x: int, y: int, label: str, lw: int, frac: float, w: int, t
     s.put(x + inner, y, "]", BRACKET)
 
 
+WIDE = 160        # cells: from here the header has four meter columns, the GPUs in the 3rd and 4th
+
+
 def _header(app: "App") -> int:
-    """The meters; returns the first free row."""
+    """The meters; returns the first free row. With GPUs: on a wide terminal (WIDE cells) the
+    CPU and the summary keep the left half and the GPUs the right half (two columns); on a
+    narrower one the GPU rows sit under Mem and Swp. No GPU: nothing of this."""
     s, snap = app.screen, app.snap
     if snap is None or s.rows < 8:
         return 0
     sysi = snap.system
-    half = s.cols // 2
-    y = _cpus(app, sysi.cpu_pct, max(1, (s.rows - 6) // 3))
+    gpus = sysi.gpus
+    wide = bool(gpus) and s.cols >= WIDE
+    tw = s.cols // 2 if wide else s.cols          # the width of the CPU/summary part
+    half = tw // 2
+    y = _cpus(app, sysi.cpu_pct, max(1, (s.rows - 6) // 3), tw)
     lw = max(3, width(t("hdr.mem")), width(t("hdr.swp")))        # Mem and Swp (メモリ: 6 cells)
     mem_text = f"{human(sysi.mem_used)}/{human(sysi.mem_total)}"
     _bar(app, 0, y, t("hdr.mem"), lw, sysi.mem_used / max(sysi.mem_total, 1), half - 1, mem_text)
@@ -135,23 +143,81 @@ def _header(app: "App") -> int:
     if sysi.net_ok:
         right.append(t("hdr.net", rx=rate(sysi.net_rx_rate), tx=rate(sysi.net_tx_rate)))
     for i, line in enumerate(right):
-        _label_line(app, half + 1, y + i, line, s.cols - half - 1)
+        _label_line(app, half + 1, y + i, line, tw - half - 1)
     if app.state.paused:                      # in the blank row under the right-hand meters
-        _label_line(app, half + 1, y + max(2, len(right)), t("hdr.paused"), s.cols - half - 1)
-    return y + max(2, len(right)) + 1
+        _label_line(app, half + 1, y + max(2, len(right)), t("hdr.paused"), tw - half - 1)
+    end = y + max(2, len(right)) + 1
+    if not gpus:
+        return end
+    cap = max(2, (s.rows - 10) // 4)          # rows the GPUs may take: the list keeps its room
+    if wide:
+        cw = (s.cols - tw) // 2
+        n_left = math.ceil(len(gpus) / 2)
+        rows = _gpus(app, gpus[:n_left], tw, 0, cw - 2, cap)
+        rows = max(rows, _gpus(app, gpus[n_left:], tw + cw, n_left, s.cols - tw - cw - 1, cap))
+        return max(end, rows + 1)
+    rows = _gpus(app, gpus, 0, 0, half - 1, cap, y + 2)
+    return max(end, y + 2 + rows + 1)
+
+
+def short_gpu(name: str, vendor: str = "other") -> str:
+    """A GPU's name for one meter row: the legal marks and filler words dropped ("NVIDIA GeForce
+    RTX 5070" -> "NVIDIA RTX 5070", "AMD Radeon(TM) 610M Graphics" -> "AMD 610M", "Intel(R) HD
+    Graphics 500" -> "Intel HD 500"), the vendor named when the name lacks it."""
+    for mark in ("(R)", "(TM)", "®", "™"):
+        name = name.replace(mark, "")
+    drop = {"geforce", "radeon", "graphics", "corporation", "series", "gpu", "laptop", "(tm)"}
+    words = [w for w in name.split() if w.lower() not in drop]
+    brand = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel", "apple": "Apple"}.get(vendor)
+    if brand and not any(w.lower() == brand.lower() for w in words):
+        words.insert(0, brand)
+    return " ".join(words) or brand or name
+
+
+def _gpus(app: "App", gpus: list, x: int, first: int, w: int, cap: int, y0: int = 0) -> int:
+    """GPU rows from (x, y0) in w cells: `GPU0[|||     23.5%] NVIDIA RTX 5070`, then its memory
+    `VRAM[||| 1.2G/8.0G]` when the driver gives both numbers. Unknown use: an empty bar and N/A.
+    The memory rows go first when the rows are capped. Returns the rows used."""
+    if not gpus or w < 14:
+        return 0
+    with_mem = [g.mem_used is not None and g.mem_total for g in gpus]
+    if sum(1 + bool(m) for m in with_mem) > cap:
+        with_mem = [False] * len(gpus)
+    lw = max(width(t("hdr.gpu", n=first + len(gpus) - 1)), width(t("hdr.vram")) if any(with_mem) else 0)
+    y = y0
+    for k, g in enumerate(gpus):
+        if y - y0 >= cap:
+            break
+        name = short_gpu(g.name, g.vendor)
+        nw = min(width(name), 18) if w >= 40 else 0     # the bar keeps at least half the room
+        bw = w - (nw + 1 if nw else 0)
+        if g.util_pct is None:
+            frac, text = 0.0, t("hdr.na")
+        else:
+            frac, text = g.util_pct / 100.0, f"{g.util_pct:.1f}%"
+        _bar(app, x, y, t("hdr.gpu", n=first + k), lw, frac, bw, text)
+        if nw:
+            app.screen.put(x + bw + 1, y, fit(name, nw), VALUE)
+        y += 1
+        if with_mem[k] and y - y0 < cap:
+            _bar(app, x, y, t("hdr.vram"), lw, g.mem_used / g.mem_total, bw,
+                 f"{human(g.mem_used)}/{human(g.mem_total)}")
+            y += 1
+    return y - y0
 
 
 BLOCKS = " ▁▂▃▄▅▆▇█"
 
 
-def _cpus(app: "App", cores: list[float], max_rows: int) -> int:
+def _cpus(app: "App", cores: list[float], max_rows: int, tw: int | None = None) -> int:
     """The CPU meters in at most max_rows rows; returns the rows used. Two columns of bars,
-    several bars a row when there are many cores, as long as each bar keeps its label and
+    several bars a row when there are many cores (tw: the cells it may use, the screen's width by default), as long as each bar keeps its label and
     three cells of bar; beyond that one cell per core (▁ to █), rows labelled by core range."""
     s, n = app.screen, len(cores)
     if n == 0:
         return 0
-    half, lab = s.cols // 2, len(str(n - 1))
+    tw = s.cols if tw is None else tw
+    half, lab = tw // 2, len(str(n - 1))
     left_n = math.ceil(n / 2)
     for per in range(1, left_n + 1):
         rows = math.ceil(left_n / per)
@@ -167,7 +233,7 @@ def _cpus(app: "App", cores: list[float], max_rows: int) -> int:
             _bar(app, side * half + k * bw, row, str(i), lc, c / 100.0, bw - 1, f"{c:.1f}%")
         return rows
     lw = len(f"{n - 1}-{n - 1}")
-    per_row = max(s.cols - lw - 2, 1)
+    per_row = max(tw - lw - 2, 1)
     rows = min(math.ceil(n / per_row), max_rows)
     for r in range(rows):
         a, b = r * per_row, min((r + 1) * per_row, n) - 1
@@ -191,9 +257,15 @@ def _label_line(app: "App", x: int, y: int, line: str, w: int) -> None:
     app.screen.put(x2, y, fit(tail, max(w - (x2 - x), 0)), VALUE)
 
 
-def shown(st) -> list:
-    """The columns drawn, in table order: all unless the settings file lists some."""
-    return [c for c in COLUMNS if c.key in st.columns] if st.columns else COLUMNS
+def shown(st, snap=None) -> list:
+    """The columns drawn, in table order: those the settings file lists, else all but GPU%,
+    which joins when the snapshot has a GPU and one process has a GPU % (not on macOS, not on
+    a box without a GPU)."""
+    if st.columns:
+        return [c for c in COLUMNS if c.key in st.columns]
+    if snap is not None and snap.system.gpus and any(p.gpu_pct is not None for p in snap.procs):
+        return COLUMNS
+    return [c for c in COLUMNS if c.key != "gpu"]
 
 
 def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
@@ -202,7 +274,7 @@ def _columns(app: "App", y: int) -> list[tuple[int, int, str]]:
     s, st = app.screen, app.state
     s.put(0, y, " " * s.cols, HEAD)
     x, spans = -st.hscroll, []
-    for c in shown(st):
+    for c in shown(st, app.snap):
         w = col_width(c, app.pid_cells) or max(s.cols - x, 0)
         style = HEAD_SORT if c.key == st.sort else HEAD
         s.put(x, y, fit(t(c.title), w, c.align), style)
@@ -223,7 +295,7 @@ def _row(app: "App", y: int, p, prefix: str, selected: bool, mem_total: int) -> 
     if selected:
         s.put(0, y, " " * s.cols, SEL)
     x = -st.hscroll
-    for c in shown(st):
+    for c in shown(st, app.snap):
         if c.key == "command":
             break
         if p.denied and c.key in DENIED_COLS:

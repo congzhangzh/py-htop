@@ -112,9 +112,9 @@ def save(app, env: dict[str, str] | None = None) -> str:
     import re
     import tomllib
     st = app.state
-    from py_htop.ui.columns import COLUMNS
+    from py_htop.ui.view import shown
     new = {"delay": max(1, round(app.interval * 10)), "sort": st.sort, "reverse": st.reverse,
-           "tree": st.tree, "columns": list(st.columns or tuple(c.key for c in COLUMNS))}
+           "tree": st.tree, "columns": list(st.columns or tuple(c.key for c in shown(st, app.snap)))}
     if app.shots_dir:
         new["shots_dir"] = app.shots_dir
     p = path(env)
