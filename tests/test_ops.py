@@ -14,6 +14,12 @@ from py_htop.ops import (WIN_CLASS_NICE, FakeOps, Reason, Result, Signal, defaul
                          win_class_for)
 
 WIN = sys.platform == "win32"
+# The real interpreter: in a uv venv on Windows, sys.executable is a launcher that starts
+# python.exe as its child, so Popen.pid would not be the process we act on and read.
+PY = getattr(sys, "_base_executable", None) or sys.executable
+# Windows: a child inherits its creator's class when that is BELOW_NORMAL or IDLE (CI runners
+# run below normal), so children are created NORMAL on purpose.
+NORMAL_PRIORITY_CLASS = 0x20
 SLEEPER = "import time\nwhile True: time.sleep(0.2)"
 PARENT = ("import subprocess, sys, time\n"
           "c = subprocess.Popen([sys.executable, '-c', 'import time\\nwhile True: time.sleep(0.2)'])\n"
@@ -27,8 +33,11 @@ def child():
     procs = []
 
     def start(code: str = SLEEPER, **kw) -> subprocess.Popen:
-        p = subprocess.Popen([sys.executable, "-c", code], **kw)
+        if WIN:
+            kw.setdefault("creationflags", NORMAL_PRIORITY_CLASS)
+        p = subprocess.Popen([PY, "-c", code], **kw)
         procs.append(p)
+        assert real_pid(p) == p.pid, f"a launcher, not the interpreter: {diag(p.pid)}"
         return p
     yield start
     for p in procs:
@@ -39,6 +48,53 @@ def child():
                 pass
             p.kill()
         p.wait(timeout=10)
+
+
+def real_pid(p: subprocess.Popen) -> int:
+    """The pid of the process that runs our code: p's own, unless p is a launcher whose only
+    child is the interpreter (then that child's)."""
+    try:
+        kids = psutil.Process(p.pid).children()
+    except psutil.Error:
+        return p.pid
+    if len(kids) == 1 and kids[0].name().lower().startswith("python"):
+        return kids[0].pid
+    return p.pid
+
+
+def diag(pid: int) -> str:
+    """What a failure on a machine we cannot reach needs: the process, its parent and children,
+    the classes, and the job objects (Windows)."""
+    out = []
+    try:
+        pr = psutil.Process(pid)
+        out.append(f"pid {pid} exe {pr.exe()!r} nice {pr.nice()!r}")
+        par = pr.parent()
+        out.append(f"parent {par.pid} {par.name()!r} nice {par.nice()!r}" if par else "no parent")
+        out.append(f"children {[(k.pid, k.name()) for k in pr.children()]}")
+    except psutil.Error as e:
+        out.append(f"pid {pid}: {e!r}")
+    me = psutil.Process()
+    out.append(f"pytest {me.pid} nice {me.nice()!r}, its parent "
+               f"{me.parent().name() if me.parent() else None!r}")
+    if WIN:
+        import ctypes
+        from ctypes import wintypes as w
+
+        from py_htop import ops_windows as ow
+        h = ow.OpenProcess(0x1000, False, pid)
+        inside = w.BOOL(False)
+        if h:
+            ow.IsProcessInJob(h, None, ctypes.byref(inside))
+            ow.CloseHandle(h)
+        mine = w.BOOL(False)
+        ow.IsProcessInJob(ow.GetCurrentProcess(), None, ctypes.byref(mine))
+        info = ow.JOBOBJECT_BASIC_LIMIT_INFORMATION()
+        q = ow.QueryInformationJobObject(None, ow.JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS,
+                                         ctypes.byref(info), ctypes.sizeof(info), None)
+        out.append(f"in a job: it {bool(inside)}, pytest {bool(mine)}; pytest's job limits "
+                   f"{info.LimitFlags:#x} class {info.PriorityClass:#x} (query ok {bool(q)})")
+    return "; ".join(out)
 
 
 def wait_status(pid: int, want: set[str], timeout: float = 5.0) -> str:
@@ -57,7 +113,7 @@ def wait_status(pid: int, want: set[str], timeout: float = 5.0) -> str:
 
 def gone_pid() -> int:
     """A pid that names no process: one of our children, ended and reaped."""
-    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p = subprocess.Popen([PY, "-c", "pass"])
     p.wait(timeout=30)
     return p.pid
 
@@ -125,20 +181,25 @@ def test_suspend_resume(child):
 
 
 def test_nice_lower_priority(child):
+    """The product's behaviour, whatever class the machine starts us in: the class set is the
+    one win_class_for picks from the class read before; or a reason, with the class kept.
+    Never ok with the class unchanged."""
     ops = default_ops()
     p = child()
+    before = psutil.Process(p.pid).nice()
     r = ops.set_nice(p.pid, 5)
     got = psutil.Process(p.pid).nice()
+    why = f"{r}; before {before!r} after {got!r}; {diag(p.pid)}"
     if WIN:
-        # two honest outcomes: it changed, or it says why not (a CI runner's job object keeps
-        # the class); never ok with the class unchanged
+        want = win_class_for(5, int(before))
+        assert want != int(before), why               # the test does ask for a change
         if r.ok:
-            assert got == 0x4000, (r, got)           # BELOW_NORMAL
+            assert int(got) == want, why
         else:
-            assert got != 0x4000 and r.reason == Reason.FAILED, (r, got)
-            assert "Windows kept the priority at" in r.detail, r
+            assert r.reason == Reason.FAILED and "Windows kept the priority at" in r.detail, why
+            assert int(got) == int(before), why
     else:
-        assert r.ok and got == 5, (r, got)
+        assert r.ok and got == 5, why
 
 
 def test_win_priority_judged_by_read_back():
@@ -161,10 +222,12 @@ def test_windows_set_nice_when_windows_keeps_the_class(child, monkeypatch):
     p = child()
     monkeypatch.setattr(ow, "SetPriorityClass", lambda h, cls: True)
     monkeypatch.setattr(ow, "GetPriorityClass", lambda h: 0x20)
+    before = psutil.Process(p.pid).nice()
     r = ow.WindowsOps().set_nice(p.pid, 5)
-    assert not r.ok and r.reason == Reason.FAILED, r
-    assert r.detail.startswith("Windows kept the priority at Normal (asked Below normal)"), r
-    assert psutil.Process(p.pid).nice() == 0x20      # the fake touched nothing
+    why = f"{r}; {diag(p.pid)}"
+    assert not r.ok and r.reason == Reason.FAILED, why
+    assert r.detail.startswith("Windows kept the priority at Normal (asked Below normal)"), why
+    assert psutil.Process(p.pid).nice() == before, why   # the fake touched nothing
 
 
 @pytest.mark.skipif(not WIN and os.geteuid() == 0, reason="root may raise priority")
@@ -287,8 +350,9 @@ def test_windows_job_object_keeps_the_class(child):
             ow.CloseHandle(h)
         r = ow.WindowsOps().set_nice(p.pid, 5)
         got = psutil.Process(p.pid).nice()
-        assert got == 0x20, got                       # Windows kept NORMAL: the job's limit
-        assert not r.ok and r.reason == Reason.FAILED, r
-        assert "Windows kept the priority at Normal" in r.detail and "job object" in r.detail, r
+        why = f"{r}; after {got!r}; {diag(p.pid)}"
+        assert got == 0x20, why                       # Windows kept NORMAL: the job's limit
+        assert not r.ok and r.reason == Reason.FAILED, why
+        assert "Windows kept the priority at Normal" in r.detail and "job object" in r.detail, why
     finally:
         ow.CloseHandle(job)
