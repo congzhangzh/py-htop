@@ -28,8 +28,10 @@ Lookup = Callable[[int, Key, object], tuple[str, str]]
 
 class Extras:
     def __init__(self, lookup: Lookup, budget_ms: float = 3.0, thread: bool = True,
-                 prune_every: int = 30, idle_exit: float = 1.0, first_budget_ms: float = 25.0):
+                 prune_every: int = 30, idle_exit: float = 1.0, first_budget_ms: float = 25.0,
+                 clock: Callable[[], float] = time.perf_counter):
         self.lookup = lookup
+        self.clock = clock   # seconds; the tests give one of their own (no wall time in a test)
         self.budget = budget_ms / 1000.0
         # the first refresh may spend more, so the first screen has users and commands: its
         # first lookup alone is cold (the user database loads) and overran 3 ms in the demo box,
@@ -57,7 +59,7 @@ class Extras:
         v = self._done.get(key)
         if v is not None:
             return v
-        if time.perf_counter() < deadline:
+        if self.clock() < deadline:
             v = self._lookup(pid, key, hint)
             self._done[key] = v
             self.inline += 1
@@ -68,7 +70,7 @@ class Extras:
 
     def deadline(self) -> float:
         """Call once per refresh, before the first get()."""
-        return time.perf_counter() + (self.first_budget if self._rounds == 0 else self.budget)
+        return self.clock() + (self.first_budget if self._rounds == 0 else self.budget)
 
     def seen(self, keys: Iterable[Key]) -> None:
         """Call once per refresh, after the last get(), with every key it saw: hands the
