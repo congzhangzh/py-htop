@@ -34,7 +34,11 @@ a = ap.parse_args()
 
 
 def last_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8").strip().splitlines()[-1])
+    """The last line, as JSON. Read by its BOM: PowerShell 5's `>` writes UTF-16 LE with one,
+    bash's writes UTF-8 bytes as they came."""
+    raw = path.read_bytes()
+    enc = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    return json.loads(raw.decode(enc).strip().splitlines()[-1])
 
 
 def stamp(path: Path) -> str:
