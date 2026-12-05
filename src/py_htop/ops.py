@@ -41,6 +41,29 @@ def win_class_for(nice: int, current: int | None = None) -> int:
             best = _BY_NICE[j]
     return best[0]
 
+WIN_CLASS_NAMES: dict[int, str] = {0x100: "Realtime", 0x80: "High", 0x8000: "Above normal",
+                                   0x20: "Normal", 0x4000: "Below normal", 0x40: "Idle"}
+REALTIME_PRIORITY_CLASS = 0x100
+
+
+def win_class_name(cls: int) -> str:
+    return WIN_CLASS_NAMES.get(cls, f"{cls:#x}")
+
+
+def win_priority_result(pid: int, want: int, got: int, why: str = "") -> "Result":
+    """Judge SetPriorityClass by what Windows reads back, never by its return value alone:
+    Windows may keep another class and still say yes (REALTIME without the privilege becomes
+    HIGH; a job object with a priority-class limit keeps its own). why: the cause, if known."""
+    if got == want:
+        return Result(pid, True)
+    tail = f"; {why}" if why else ""
+    if want == REALTIME_PRIORITY_CLASS:
+        return Result(pid, False, Reason.NEEDS_ADMIN,
+                      f"Realtime needs administrator; Windows set {win_class_name(got)}{tail}")
+    return Result(pid, False, Reason.FAILED,
+                  f"Windows kept the priority at {win_class_name(got)} "
+                  f"(asked {win_class_name(want)}){tail}")
+
 
 class Reason(StrEnum):
     """Why an operation did not happen: each value is an i18n key (catalog: ops.*)."""

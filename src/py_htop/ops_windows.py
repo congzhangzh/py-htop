@@ -18,7 +18,8 @@ import ctypes
 import os
 from ctypes import wintypes as w
 
-from py_htop.ops import Reason, Result, Signal, win_class_for
+from py_htop.ops import (Reason, Result, Signal, win_class_for, win_class_name,
+                         win_priority_result)
 
 PROCESS_TERMINATE = 0x0001
 PROCESS_SET_INFORMATION = 0x0200
@@ -66,6 +67,19 @@ EqualSid = _fn(_adv, "EqualSid", w.BOOL, w.LPVOID, w.LPVOID)
 NtSuspendProcess = _fn(_nt, "NtSuspendProcess", w.LONG, w.HANDLE)
 NtResumeProcess = _fn(_nt, "NtResumeProcess", w.LONG, w.HANDLE)
 RtlNtStatusToDosError = _fn(_nt, "RtlNtStatusToDosError", w.ULONG, w.LONG)
+IsProcessInJob = _fn(_k32, "IsProcessInJob", w.BOOL, w.HANDLE, w.HANDLE, ctypes.POINTER(w.BOOL))
+QueryInformationJobObject = _fn(_k32, "QueryInformationJobObject", w.BOOL, w.HANDLE, ctypes.c_int,
+                                w.LPVOID, w.DWORD, w.LPDWORD)
+JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS = 2
+JOB_OBJECT_LIMIT_PRIORITY_CLASS = 0x00000020
+
+
+class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", w.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", w.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", w.DWORD),
+                ("SchedulingClass", w.DWORD)]
 
 
 class WTS_PROCESS_INFOW(ctypes.Structure):
@@ -76,6 +90,24 @@ class WTS_PROCESS_INFOW(ctypes.Structure):
 WTSEnumerateProcessesW = _fn(_wts, "WTSEnumerateProcessesW", w.BOOL, w.HANDLE, w.DWORD, w.DWORD,
                              ctypes.POINTER(ctypes.POINTER(WTS_PROCESS_INFOW)), w.LPDWORD)
 WTSFreeMemory = _fn(_wts, "WTSFreeMemory", None, w.LPVOID)
+
+
+def job_note(h) -> str:
+    """Why Windows may keep a priority class: the process is in a job object. Another
+    process's job cannot be opened by its handle, but our own can be queried (NULL), and our
+    children share it: so name our job's priority-class limit when it has one."""
+    inside = w.BOOL(False)
+    if not IsProcessInJob(h, None, ctypes.byref(inside)) or not inside:
+        return ""
+    mine = w.BOOL(False)
+    info = JOBOBJECT_BASIC_LIMIT_INFORMATION()
+    if IsProcessInJob(GetCurrentProcess(), None, ctypes.byref(mine)) and mine and \
+            QueryInformationJobObject(None, JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS,
+                                      ctypes.byref(info), ctypes.sizeof(info), None) and \
+            info.LimitFlags & JOB_OBJECT_LIMIT_PRIORITY_CLASS:
+        return (f"it runs in a job object; py-htop's own job fixes the priority class at "
+                f"{win_class_name(info.PriorityClass)}")
+    return "it runs in a job object, which may fix its priority class"
 
 
 class _Failed(Exception):
@@ -241,7 +273,6 @@ def _last(ok: int) -> bool | int:
     return True if ok else ctypes.get_last_error()
 
 
-REALTIME_PRIORITY_CLASS = 0x100
 
 
 class WindowsOps:
@@ -312,12 +343,10 @@ class WindowsOps:
                 return True
             if not SetPriorityClass(h, want):
                 return ctypes.get_last_error()
-            got = GetPriorityClass(h)
-            if want == REALTIME_PRIORITY_CLASS and got != want:
-                # without SeIncreaseBasePriorityPrivilege Windows quietly gives HIGH instead
-                return Result(pid, False, Reason.NEEDS_ADMIN,
-                              f"REALTIME needs administrator; it is {got:#x} now")
-            return True
+            got = GetPriorityClass(h)          # the truth: Windows may say yes and keep it
+            if got == want:
+                return True
+            return win_priority_result(pid, want, got, job_note(h))
         return _do(pid, PROCESS_SET_INFORMATION, "SetPriorityClass", act)
 
     def _nt(self, pid: int, call, name: str) -> Result:
