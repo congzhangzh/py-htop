@@ -23,6 +23,7 @@ import time
 
 from py_htop.collect._extras import Extras
 from py_htop.collect._net import psutil_totals_cached
+from py_htop.collect.gpu import Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 CTL_KERN, KERN_PROC, KERN_PROC_ALL, KERN_ARGMAX, KERN_PROCARGS2 = 1, 14, 0, 8, 49
@@ -89,6 +90,7 @@ class MacCollector:
         self._argmax = self._sysctl_struct(b"kern.argmax", "<i")[0] or (1 << 18)
         self._prev_cpu: list[tuple[int, int]] | None = None
         self.extras = Extras(self._lookup, budget_ms=budget_ms, thread=extras_thread)
+        self.gpus = Gpus()
 
     def _sysctl_struct(self, name: bytes, fmt: str) -> tuple:
         buf = ctypes.create_string_buffer(struct.calcsize(fmt))
@@ -156,6 +158,7 @@ class MacCollector:
         extras.seen(keys)
         system = self._meters()
         system.tasks, system.threads, system.running = len(procs), threads_total, running
+        self.gpus.fill(procs, system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 
@@ -214,6 +217,7 @@ class MacCollector:
 
     def close(self) -> None:
         self.extras.close()
+        self.gpus.close()
 
 
 def parse_procargs(raw: bytes) -> str:

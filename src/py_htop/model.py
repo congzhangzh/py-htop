@@ -25,6 +25,17 @@ class Proc:
     cmdline: str | None = None   # None: not looked up yet
     cpu_pct: float = 0.0         # filled by collect.rates from two snapshots, not by a collector
     denied: bool = False         # the OS refused us its numbers (memory, CPU): shown as such
+    gpu_pct: float | None = None  # GPU use, 100 = one engine busy; None: unknown (no GPU data)
+
+
+@dataclass(slots=True)
+class Gpu:
+    """One GPU's meter. A field the OS or driver does not give is None; no GPU, no Gpu."""
+    name: str
+    vendor: str = "other"        # "nvidia" | "amd" | "intel" | "apple" | "other"
+    util_pct: float | None = None
+    mem_used: int | None = None   # bytes
+    mem_total: int | None = None  # bytes (Apple: unified memory, None)
 
 
 @dataclass(slots=True)
@@ -46,6 +57,7 @@ class SystemInfo:
     net_tx_rate: float = 0.0
     net_at: float = 0.0          # time.monotonic() of the counters' read when it can be older
                                  # than the snapshot (psutil's, read at most once a second); 0: the snapshot's
+    gpus: list[Gpu] = field(default_factory=list)         # empty: no GPU known (optional data)
 
 
 @dataclass(slots=True)

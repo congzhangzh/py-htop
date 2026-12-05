@@ -32,6 +32,10 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
+# the gate times the process table; the GPU part (optional, and on its own budget: its numbers are in
+# the commit that added it) would only add what a runner's GPU happens to be
+os.environ.setdefault("PY_HTOP_NO_GPU", "1")
+
 from py_htop.collect import default_collector, own_name  # noqa: E402
 
 

@@ -23,6 +23,7 @@ import time
 
 from py_htop.collect._extras import Extras
 from py_htop.collect._net import parse_proc_net_dev
+from py_htop.collect.gpu import _AUTO, Gpus
 from py_htop.model import Proc, Snapshot, SystemInfo
 
 _SPARE_FDS = 64   # left for everything else in the process
@@ -36,7 +37,7 @@ class LinuxCollector:
     name = "linux"
 
     def __init__(self, extras_thread: bool = True, budget_ms: float = 3.0,
-                 keep_open: bool = True, proc: str = "/proc"):
+                 keep_open: bool = True, proc: str = "/proc", gpus: Gpus | None = None):
         if not available():
             raise OSError("the Linux collector needs /proc")
         self._proc = proc.encode()
@@ -56,6 +57,8 @@ class LinuxCollector:
                 break
         self._prev_cpu: list[tuple[int, int]] | None = None
         self.extras = Extras(self._lookup, budget_ms=budget_ms, thread=extras_thread)
+        # the GPU part is optional data; a fake /proc (the tests) has none unless given one
+        self.gpus = gpus if gpus is not None else Gpus(_AUTO if proc == "/proc" else None)
 
     @staticmethod
     def _raise_fd_limit() -> int:
@@ -174,6 +177,7 @@ class LinuxCollector:
         system = self._meters()
         system.tasks, system.threads = len(procs), threads_total
         system.running = sum(p.state == "R" for p in procs)
+        self.gpus.fill(procs, system)
         return Snapshot(procs, system, time.monotonic(), (time.perf_counter() - t0) * 1000,
                         self.name)
 
@@ -243,6 +247,7 @@ class LinuxCollector:
 
     def close(self) -> None:
         self.extras.close()
+        self.gpus.close()
         for fd in list(self._fds.values()) + list(self._meter_fds.values()):
             try:
                 os.close(fd)
