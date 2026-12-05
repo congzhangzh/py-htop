@@ -412,7 +412,7 @@ def test_own_collector_gives_io_and_nics(own):
     own.extras.wait_idle(10.0)
     snap = own.collect()
     me = {p.pid: p for p in snap.procs}[os.getpid()]
-    if own.name == "macos" or me.io_read is None:
+    if me.io_read is None:
         assert me.io_why in ("n/a", "denied")
     else:
         assert me.io_read >= 0 and me.io_write >= 0 and me.io_why == ""
