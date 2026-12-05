@@ -167,7 +167,10 @@ class TermInput:
     def read(self, timeout: float) -> list[Event]:
         deadline = time.monotonic() + max(timeout, 0.0)
         polled = False
+        run_deferred = getattr(self.b, "run_deferred", None)   # a fake backend may have none
         while True:
+            if run_deferred:
+                run_deferred()              # Ctrl+Z or SIGTERM that came during a write
             if self.b.take_resize():
                 self._resized()
             if self.queue:
@@ -199,13 +202,42 @@ class TermInput:
 
 
 # -- POSIX ---------------------------------------------------------------------------------
+class _GuardedOut:
+    """The terminal's output stream, counting the writes under way. CPython runs signal handlers
+    inside BufferedWriter.flush() (between raw writes, its lock held), so a handler that wrote to
+    the terminal then (Ctrl+Z, SIGTERM) failed with "reentrant call inside BufferedWriter" and
+    left the terminal raw: while a write is under way the backend defers that work to read()."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.busy = 0
+
+    def write(self, data: bytes) -> int:
+        self.busy += 1
+        try:
+            return self.raw.write(data)
+        finally:
+            self.busy -= 1
+
+    def flush(self) -> None:
+        self.busy += 1
+        try:
+            self.raw.flush()
+        finally:
+            self.busy -= 1
+
+    def fileno(self) -> int:
+        return self.raw.fileno()
+
+
 class PosixBackend:
     def __init__(self):
         if not (os.isatty(sys.stdin.fileno()) and os.isatty(sys.stdout.fileno())):
             raise RuntimeError("py-htop needs a terminal (stdin and stdout are not one)")
         self.fd = sys.stdin.fileno()
-        self.out = sys.stdout.buffer
+        self.out = _GuardedOut(sys.stdout.buffer)
         self._dec = codecs.getincrementaldecoder("utf-8")("replace")
+        self._deferred: list = []           # a signal's work that met a write: done in read()
         self._saved = None
         self._old_handlers: dict[int, object] = {}
         self._rpipe = self._wpipe = -1
@@ -272,7 +304,23 @@ class PosixBackend:
         except OSError:
             pass
 
+    def _defer(self, work) -> bool:
+        """In a handler: True if a write is under way, and then `work` waits for read()."""
+        if not self.out.busy:
+            return False
+        self._deferred.append(work)
+        self._on_winch()                    # wake read() (take_resize then compares the size)
+        return True
+
+    def run_deferred(self) -> None:
+        while self._deferred:
+            self._deferred.pop(0)()
+
     def _on_term(self, sig, frame):
+        if not self._defer(lambda: self._terminate(sig)):
+            self._terminate(sig)
+
+    def _terminate(self, sig) -> None:
         if self.terminal is not None:
             self.terminal.close()
         else:
@@ -281,6 +329,10 @@ class PosixBackend:
         os.kill(os.getpid(), sig)
 
     def _on_tstp(self, sig, frame):
+        if not self._defer(self._suspend):
+            self._suspend()
+
+    def _suspend(self) -> None:
         """Ctrl+Z: give the terminal back, stop, and on SIGCONT take it again and repaint."""
         import termios
         t = self.terminal

@@ -341,6 +341,60 @@ def test_selftest_under_pty(answer):
     assert b"\x1b[?1049l" in got and got.rindex(b"\x1b[?1049l") > got.rindex(b"\x1b[?1049h")
 
 
+_BUSY_CHILD = r"""
+import sys
+from py_htop import term
+t = term.open(query=False)
+t.renderer.start()
+t.renderer.out.write(b"READY\r\n"); t.renderer.out.flush()
+for _ in range(50):                      # 3.2 MB: blocked in the write while nobody reads
+    t.renderer.out.write(b"x" * 65536); t.renderer.out.flush()
+t.renderer.out.write(b"WROTE\r\n"); t.renderer.out.flush()
+while True:
+    t.input.read(0.1)
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="pty: POSIX only; Windows is checked on the mesh")
+def test_signal_during_a_write_waits_for_read():
+    """SIGTERM while a write to the terminal is under way. CPython runs the handler inside
+    BufferedWriter's write (its lock held); the handler's own write failed with "reentrant
+    call", a traceback and a raw terminal. Now it waits for read(): the write ends, then the
+    terminal is given back and the process dies of SIGTERM."""
+    import pty
+    import select
+    import signal
+
+    pid, fd = pty.fork()
+    if pid == 0:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.execvpe(sys.executable, [sys.executable, "-c", _BUSY_CHILD], dict(os.environ))
+    got = b""
+    end = time.monotonic() + 20
+    while b"READY" not in got and time.monotonic() < end:
+        if select.select([fd], [], [], 0.05)[0]:
+            got += os.read(fd, 65536)
+    assert b"READY" in got, got[-300:]
+    time.sleep(0.5)                       # not reading: the child fills the pty and blocks
+    os.kill(pid, signal.SIGTERM)
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        if select.select([fd], [], [], 0.05)[0]:
+            try:
+                chunk = os.read(fd, 1 << 20)
+            except OSError:               # EIO: the child is gone
+                break
+            if not chunk:
+                break
+            got += chunk[:64] + chunk[-64:] if len(chunk) > 4096 else chunk   # keep it small
+    _, status = os.waitpid(pid, 0)
+    tail = got[-2000:]
+    assert b"reentrant" not in got and b"Traceback" not in got, tail
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGTERM, (status, tail)
+    assert b"WROTE" in got                # the write it was in finished first
+    assert got.rindex(b"\x1b[?1049l") > got.rindex(b"WROTE")   # then the terminal was given back
+
+
 @pytest.mark.skipif(os.name == "nt", reason="pty: POSIX only; Windows is checked on the mesh")
 @pytest.mark.parametrize("ignored", [False, True])
 def test_input_under_pty(ignored):
