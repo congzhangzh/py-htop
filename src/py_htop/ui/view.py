@@ -472,8 +472,11 @@ def foot_plan(app: "App") -> tuple[int, int, int]:
             used += w
             n += 1
         return n
-    note = _note(app)
-    room = s.cols - fend - 1 - (width(note) + 2 if note else 0)    # the note keeps its place
+    note = _note(app, reason=False)
+    extra = width(note) + 2 if note else 0                       # the note keeps its place
+    if st.tab == "io":       # the selected row's reason comes and goes as the selection moves: room for
+        extra += max(width(t("foot.io_denied")), width(t("foot.io_na"))) + 2   # the longest, so the bar never jumps
+    room = s.cols - fend - 1 - extra
     if sum(spans) <= room:
         return 1, len(spans), 0
     if s.rows >= MIN_ROWS_2LINES:
@@ -488,10 +491,11 @@ def io_reason(p) -> str:
     return t({"denied": "foot.io_denied", "n/a": "foot.io_na"}.get(p.io_why, "foot.io_na"))
 
 
-def _note(app: "App") -> str:
-    """What is narrowing the list or missing from it, for the right of the F-key line."""
+def _note(app: "App", reason: bool = True) -> str:
+    """What is narrowing the list or missing from it, for the right of the F-key line (reason=False:
+    without the selected row's I/O reason, which foot_plan keeps room for on its own)."""
     st, notes = app.state, []
-    if st.tab == "io" and 0 <= st.selected < len(app.visible):
+    if reason and st.tab == "io" and 0 <= st.selected < len(app.visible):
         why = io_reason(app.visible[st.selected])
         if why:
             notes.append(why)

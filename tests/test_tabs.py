@@ -215,3 +215,23 @@ def test_fake_fills_the_io_and_the_nics():
     assert sum(p.io_read is None for p in a.procs) == 1 and a.procs[17].io_why == "denied"
     assert all(q.io_read > p.io_read for p, q in zip(a.procs, c.procs) if p.io_read is not None)
     assert columns.size(None) == "-" and columns.size(1536) == "1.50K"
+
+
+@pytest.mark.parametrize("cols", [100, 120, 150, 200])
+def test_io_tab_bottom_bar_never_jumps_as_the_selection_moves(cols):
+    """The selected row's I/O reason comes and goes as the selection moves (a denied process, then a
+    readable one): the bottom bar keeps its lines, so the list never gains or loses a row under the cursor."""
+    procs = [Proc(1, 0, "mine", user="me", io_read=100, io_write=10, io_read_rate=1.0, io_write_rate=1.0),
+             Proc(2, 0, "theirs", user="root", io_why="denied"),
+             Proc(3, 0, "mine2", user="me", io_read=50, io_write=5, io_read_rate=0.5, io_write_rate=0.5)]
+    app, inp = make(One(procs), size=(cols, 30))
+    press(app, inp, "tab")
+    assert app.state.tab == "io"
+    seen = set()
+    for _ in range(4):
+        seen.add(app.layout["list_rows"])
+        press(app, inp, "down")
+    for _ in range(4):
+        seen.add(app.layout["list_rows"])
+        press(app, inp, "up")
+    assert len(seen) == 1, seen
