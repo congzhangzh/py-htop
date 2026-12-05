@@ -10,7 +10,7 @@ $XDG_CONFIG_HOME/py-htop/settings.toml (default ~/.config). It holds:
     tree = false
     columns = ["pid", "user", "cpu", "command"]   # shown, in table order (default: all)
     tab = "io"           # the tab at start: processes, io or network (Tab cycles)
-    shots_dir = "~/shots"   # where screenshots and snapshots go (default: the current directory)
+    shots_dir = "~/shots"   # where Save Info (w) puts its dated folders (default: the current directory)
 
 A missing or broken file is no settings at all: the program never fails to start over it (a
 broken file, or an entry of the wrong kind, is named in the footer). `Y` rewrites only the

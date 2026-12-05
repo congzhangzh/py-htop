@@ -9,8 +9,9 @@ send keys. Owner: comp-ops.
     py-htop-ctl select 1234 space f9    select the row of pid 1234, then the keys, in one step
     py-htop-ctl headless 120x40 [--fake] [--seconds N] [--lang L]
                                         run a py-htop with no terminal, served on its channel
-    py-htop-ctl screenshot | snapshot   save the screen (.txt .ans) / the whole table (.json .csv);
-                                        prints the paths
+    py-htop-ctl save                    save the screen and the whole table into one dated folder
+                                        (screen.txt .ans, processes.json .csv); prints the paths
+                                        (screenshot and snapshot do the same)
     py-htop-ctl resize 100x30
     py-htop-ctl list                    this user's channels, the newest first
 It talks to the newest py-htop of this user unless --pid or --address says which.
@@ -37,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--address", help="a socket path or pipe name")
     ap.add_argument("--timeout", type=float, default=15.0)
     ap.add_argument("cmd", choices=["screen", "state", "timings", "hello", "keys", "type",
-                                    "select", "resize", "list", "screenshot", "snapshot"])
+                                    "select", "resize", "list", "save", "screenshot", "snapshot"])
     ap.add_argument("args", nargs="*")
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["headless"]:                    # the server side, from any install form
@@ -95,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write("\n".join(got.get("rows", [])) + "\n")
     elif a.cmd in ("keys", "type", "select", "resize"):
         pass
-    elif a.cmd in ("screenshot", "snapshot"):
+    elif a.cmd in ("save", "screenshot", "snapshot"):
         print("\n".join(got.get("paths", [])))
     else:
         _out(got)

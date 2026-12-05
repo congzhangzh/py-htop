@@ -38,7 +38,7 @@ def _argparse() -> "argparse.ArgumentParser":
     ap.add_argument("--lang", default=None, help="the language: en, zh, ja, fr")
     ap.add_argument("-d", "--delay", type=int, default=None, metavar="TENTHS",
                     help="the refresh interval in tenths of a second (as htop; default 15)")
-    ap.add_argument("--debug", action="store_true", help="open with the debug overlay shown")
+    ap.add_argument("--debug", action="store_true", help="open with the stats overlay shown")
     ap.add_argument("--ipc", action="store_true",
                     help="serve the debug channel (owner-only) that py-htop-ctl reads and drives")
     return ap

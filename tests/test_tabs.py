@@ -111,14 +111,14 @@ def test_io_columns_dash_reason_and_sort():
     assert app.visible[0].pid == 1 and app.visible[1].pid == 4
     press(app, inp, "end")
     assert app.visible[app.state.selected].pid in (2, 3)
-    assert "another user's process: needs root" in rows(app)[-1] or \
-        "not given by this OS" in rows(app)[-1]
+    assert "another user's process: needs root" in rows(app)[app.layout["fkeys_y"]] or \
+        "not given by this OS" in rows(app)[app.layout["fkeys_y"]]
     app.state.selected = [p.pid for p in app.visible].index(2)
     app.step()
-    assert "another user's process: needs root" in rows(app)[-1]
+    assert "another user's process: needs root" in rows(app)[app.layout["fkeys_y"]]
     app.state.selected = [p.pid for p in app.visible].index(3)
     app.step()
-    assert "not given by this OS" in rows(app)[-1]
+    assert "not given by this OS" in rows(app)[app.layout["fkeys_y"]]
     # a click on a header sorts by it; the Processes tab keeps its own sort
     x0, x1, key = next(c for c in app.layout["cols"] if c[2] == "rtotal")
     press(app, inp, Mouse(x0, app.layout["head_y"], "press"))
@@ -161,7 +161,7 @@ def test_network_rows():
     assert "down" in wlan.split() and "0B/s" in wlan
     assert "?" in tun.split() and "+2" in tun and "…" not in tun
     assert all(width(x) == 120 for x in r)
-    assert "F10Quit" in r[-1] and "F9" not in r[-1]
+    assert "F10Quit" in r[app.layout["fkeys_y"]] and "F9" not in r[app.layout["fkeys_y"]]
 
 
 def test_network_selection_is_its_own_and_process_keys_are_ignored():
@@ -178,7 +178,7 @@ def test_network_selection_is_its_own_and_process_keys_are_ignored():
     assert app.state_dict()["selected_nic"] == "lo"
     for k in ("space", "f9", "k", "f7", "f6", "f4", "t", "a", "u", "P", "I"):
         press(app, inp, k)
-        assert "Not on the Network tab" in rows(app)[-1], k
+        assert "Not on the Network tab" in rows(app)[app.layout["fkeys_y"]], k
         assert app.state.mode == "list" and not app.state.tagged and not app.state.tree
     press(app, inp, "tab")
     assert app.state.selected == sel and app.state.tab == "processes"

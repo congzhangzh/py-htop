@@ -15,8 +15,9 @@ Requests and answers:
                                            keys, in the same poll: no refresh can move the
                                            row between (F9 on exactly that pid). Not shown:
                                            {"error"} and no key handled.
-  {"cmd": "screenshot"} / {"cmd": "snapshot"} -> {"paths": [...]}  the files `w` / `W` write
-                                           (ui/shots.py: screen .txt .ans; whole table .json .csv)
+  {"cmd": "save"}                          -> {"paths": [...]}  what `w` / `W` write: one dated folder
+                                           with screen.txt, screen.ans, processes.json, processes.csv
+                                           (ui/shots.py). "screenshot" and "snapshot" are aliases.
   {"cmd": "resize", "cols": 120, "rows": 40} -> {"ok": true}
 Anything wrong -> {"error": "<what>"}; the app never stops for a bad request.
 `screen` and `state` asked after `keys` or `resize` wait for the next frame drawn, so a client
@@ -134,10 +135,10 @@ class Answerer:
                 app.handle(ev)
             self.fresh_after = app.timings.frames + 1
             return {"ok": True, "n": len(evs)}
-        if cmd in ("screenshot", "snapshot"):
+        if cmd in ("save", "screenshot", "snapshot"):
             from py_htop.ui import shots
             try:
-                return {"paths": (shots.screenshot if cmd == "screenshot" else shots.snapshot)(app)}
+                return {"paths": shots.save(app)}
             except (OSError, ValueError) as e:
                 return {"error": f"{cmd}: {e}"}
         if cmd == "resize":

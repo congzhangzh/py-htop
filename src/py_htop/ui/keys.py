@@ -186,11 +186,11 @@ def _fold(app: "App", how: str) -> None:
             st.folded.discard(sel.pid)
 
 
-def _save_files(app: "App", whole_table: bool) -> None:
-    """w: the screen as shown (.txt .ans); W: the whole process table (.json .csv)."""
+def _save_files(app: "App") -> None:
+    """w and W: one dated folder with the screen and the whole process table."""
     from py_htop.ui import shots
     try:
-        app.state.message = shots.message((shots.snapshot if whole_table else shots.screenshot)(app))
+        app.state.message = shots.message(shots.save(app))
     except (OSError, ValueError) as e:
         app.state.message = t("msg.save_failed", detail=str(e))
 
@@ -286,7 +286,7 @@ def _list(app: "App", ev: Key) -> None:
         if not st.paused:
             app._collect()                 # resume with a fresh collection at once
     elif k in ("w", "W"):
-        _save_files(app, k == "W")
+        _save_files(app)
     elif k == "Y":
         _save_settings(app)
     elif k == "esc":
@@ -392,7 +392,11 @@ def _mouse(app: "App", ev: Mouse) -> None:
         return
     st.message = ""
     for x0, x1, send in lay.get("fkeys", []):           # the F-key bar
-        if ev.y == app.screen.rows - 1 and x0 <= ev.x < x1:
+        if ev.y == lay.get("fkeys_y", app.screen.rows - 1) and x0 <= ev.x < x1:
+            handle(app, Key(send))
+            return
+    for x0, x1, y, send in lay.get("kbtn", []):         # our own keys, the same way
+        if ev.y == y and x0 <= ev.x < x1:
             handle(app, Key(send))
             return
     if ev.y == lay.get("tab_y") and st.mode not in MENUS:      # a tab's label

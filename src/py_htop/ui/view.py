@@ -160,7 +160,7 @@ def _header(app: "App") -> int:
         rows = _gpus(app, gpus[:n_left], tw, 0, cw - 2, cap)
         rows = max(rows, _gpus(app, gpus[n_left:], tw + cw, n_left, s.cols - tw - cw - 1, cap))
         return max(end, rows + 1)
-    rows = _gpus(app, gpus, 0, 0, half - 1, cap, y + 2)
+    rows = _gpus(app, gpus, 0, 0, half - 1, cap, y + 2, titles=False)
     return max(end, y + 2 + rows + 1)
 
 
@@ -178,33 +178,58 @@ def short_gpu(name: str, vendor: str = "other") -> str:
     return " ".join(words) or brand or name
 
 
-def _gpus(app: "App", gpus: list, x: int, first: int, w: int, cap: int, y0: int = 0) -> int:
-    """GPU rows from (x, y0) in w cells: `GPU0[|||     23.5%] NVIDIA RTX 5070`, then its memory
-    `VRAM[||| 1.2G/8.0G]` when the driver gives both numbers. Unknown use: an empty bar and N/A.
-    The memory rows go first when the rows are capped. Returns the rows used."""
+def cut(text: str, w: int) -> str:
+    """text in at most w cells; a longer one ends in "..." (three ASCII dots: the ellipsis U+2026
+    is East Asian Ambiguous, two cells in a CJK terminal, so it could overflow the column)."""
+    if width(text) <= w:
+        return text
+    if w <= 3:
+        return fit(text, w)
+    while text and width(text) > w - 3:
+        text = text[:-1]
+    return text.rstrip() + "..."
+
+
+def _gpus(app: "App", gpus: list, x: int, first: int, w: int, cap: int, y0: int = 0,
+          titles: bool = True) -> int:
+    """GPU rows from (x, y0) in w cells. Titles (the wide layout): per card a title line with its
+    name (cut with "..." when the column is narrow), then `GPU0[|||     23.5%]` and, when the
+    driver gives both numbers, `VRAM[||| 1.2G/8.0G]`; the memory rows go first when the rows are
+    capped. No titles (the narrow layout): one line per card, its name as the bar's label.
+    Unknown use: an empty bar and N/A. Returns the rows used."""
     if not gpus or w < 14:
         return 0
-    with_mem = [g.mem_used is not None and g.mem_total for g in gpus]
-    if sum(1 + bool(m) for m in with_mem) > cap:
+    y = y0
+    if not titles:
+        names = [cut(short_gpu(g.name, g.vendor), max(6, w // 3)) for g in gpus]
+        lw = max(width(n) for n in names)
+        for g, name in zip(gpus[:cap], names):
+            if g.util_pct is None:
+                frac, text = 0.0, t("hdr.na")
+            else:
+                frac, text = g.util_pct / 100.0, f"{g.util_pct:.1f}%"
+            if g.mem_used is not None and g.mem_total and w - lw - 2 >= 36:
+                text += f" {human(g.mem_used)}/{human(g.mem_total)}"
+            _bar(app, x, y, name, lw, frac, w, text)
+            y += 1
+        return y - y0
+    with_mem = [bool(g.mem_used is not None and g.mem_total) for g in gpus]
+    if sum(2 + m for m in with_mem) > cap:
         with_mem = [False] * len(gpus)
     lw = max(width(t("hdr.gpu", n=first + len(gpus) - 1)), width(t("hdr.vram")) if any(with_mem) else 0)
-    y = y0
     for k, g in enumerate(gpus):
-        if y - y0 >= cap:
+        if y - y0 + 2 > cap:
             break
-        name = short_gpu(g.name, g.vendor)
-        nw = min(width(name), 18) if w >= 40 else 0     # the bar keeps at least half the room
-        bw = w - (nw + 1 if nw else 0)
+        app.screen.put(x, y, fit(cut(short_gpu(g.name, g.vendor), w), w), VALUE)
+        y += 1
         if g.util_pct is None:
             frac, text = 0.0, t("hdr.na")
         else:
             frac, text = g.util_pct / 100.0, f"{g.util_pct:.1f}%"
-        _bar(app, x, y, t("hdr.gpu", n=first + k), lw, frac, bw, text)
-        if nw:
-            app.screen.put(x + bw + 1, y, fit(name, nw), VALUE)
+        _bar(app, x, y, t("hdr.gpu", n=first + k), lw, frac, w, text)
         y += 1
         if with_mem[k] and y - y0 < cap:
-            _bar(app, x, y, t("hdr.vram"), lw, g.mem_used / g.mem_total, bw,
+            _bar(app, x, y, t("hdr.vram"), lw, g.mem_used / g.mem_total, w,
                  f"{human(g.mem_used)}/{human(g.mem_total)}")
             y += 1
     return y - y0
@@ -412,6 +437,50 @@ def _fkeys(app: "App", y: int, entries: list[tuple[str, str, str]], x: int = 0) 
     return x
 
 
+def _buttons(app: "App") -> list[tuple[str, str, str]]:
+    """Our own keys, as buttons after F1-F10: (label, i18n key, key sent when clicked)."""
+    return [("Z", "key.resume" if app.state.paused else "key.pause", "Z"),
+            ("w", "key.save_info", "w"), ("Y", "key.save_view", "Y"),
+            ("D", "key.stats", "D")]
+
+
+def _span(entries: list[tuple[str, str, str]]) -> list[int]:
+    """The cells each entry takes in the bar (label, then its name in at least 6 cells)."""
+    return [width(label) + max(6, width(t(key))) for label, key, _ in entries]
+
+
+MIN_ROWS_2LINES = 16      # below this the list keeps its room: the buttons stay on one line or drop
+
+
+def foot_plan(app: "App") -> tuple[int, int, int]:
+    """(bottom lines, buttons on the F-key line, buttons on the second line): in the list the
+    F-keys come first and our buttons follow on the same line when ALL fit with a gap; else they
+    go on a second bottom line (while the screen is tall enough), as many whole buttons as fit,
+    the last ones dropped; on a short screen, whole buttons after the F-keys as far as they fit."""
+    s, st = app.screen, app.state
+    if st.mode != "list":
+        return 1, 0, 0
+    fk = FKEYS["net" if st.tab == "network" else "list"]
+    fend = sum(_span(fk))
+    spans = [w + 1 for w in _span(_buttons(app))]      # a blank cell after each button
+
+    def fits(room: int) -> int:
+        n, used = 0, 0
+        for w in spans:
+            if used + w > room:
+                break
+            used += w
+            n += 1
+        return n
+    note = _note(app)
+    room = s.cols - fend - 1 - (width(note) + 2 if note else 0)    # the note keeps its place
+    if sum(spans) <= room:
+        return 1, len(spans), 0
+    if s.rows >= MIN_ROWS_2LINES:
+        return 2, 0, fits(s.cols)
+    return 1, fits(room), 0
+
+
 def io_reason(p) -> str:
     """Why the selected process has no I/O numbers ("" when it has them)."""
     if p.io_read is not None or p.io_write is not None:
@@ -419,10 +488,45 @@ def io_reason(p) -> str:
     return t({"denied": "foot.io_denied", "n/a": "foot.io_na"}.get(p.io_why, "foot.io_na"))
 
 
+def _note(app: "App") -> str:
+    """What is narrowing the list or missing from it, for the right of the F-key line."""
+    st, notes = app.state, []
+    if st.tab == "io" and 0 <= st.selected < len(app.visible):
+        why = io_reason(app.visible[st.selected])
+        if why:
+            notes.append(why)
+    if st.filter:
+        notes.append(t("foot.filtered", text=st.filter))
+    if st.user is not None:
+        notes.append(t("foot.user", user=st.user))
+    if st.tagged:
+        notes.append(t("foot.tagged", n=len(st.tagged)))
+    return "  ".join(notes)
+
+
+def _button_bar(app: "App", x: int, y: int, entries: list[tuple[str, str, str]]) -> int:
+    """The buttons in the F-bar's style; where each is goes to layout["kbtn"] for the mouse."""
+    s = app.screen
+    spans = app.layout.setdefault("kbtn", [])
+    for label, key, send in entries:
+        x0 = x
+        x = s.put(x, y, label, FKEY)
+        name = t(key)
+        x = s.put(x, y, fit(name, max(6, width(name))), KEY)
+        spans.append((x0, x, y, send))
+        x += 1
+    return x
+
+
 def _footer(app: "App") -> None:
     s, st = app.screen, app.state
-    y = s.rows - 1
-    s.put(0, y, " " * s.cols)
+    nlines, n1, n2 = foot_plan(app)
+    y = s.rows - nlines
+    app.layout["fkeys_y"] = y
+    for k in range(nlines):
+        s.put(0, y + k, " " * s.cols)
+    if n2:
+        _button_bar(app, 0, s.rows - 1, _buttons(app)[:n2])
     if st.mode in ("search", "filter"):
         label = t("foot.search") if st.mode == "search" else t("foot.filter")
         text = st.search if st.mode == "search" else st.filter
@@ -441,20 +545,11 @@ def _footer(app: "App") -> None:
     if mode == "list" and st.tab == "network":
         mode = "net"
     x = _fkeys(app, y, FKEYS.get(mode, FKEYS["list"]))
+    if n1:
+        x = _button_bar(app, x + 1, y, _buttons(app)[:n1])
     # what is narrowing the list, so a filtered view never looks like missing processes
-    notes = []
-    if st.tab == "io" and 0 <= st.selected < len(app.visible):
-        why = io_reason(app.visible[st.selected])
-        if why:
-            notes.append(why)
-    if st.filter:
-        notes.append(t("foot.filtered", text=st.filter))
-    if st.user is not None:
-        notes.append(t("foot.user", user=st.user))
-    if st.tagged:
-        notes.append(t("foot.tagged", n=len(st.tagged)))
-    if notes and x < s.cols - 2:
-        note = "  ".join(notes)
+    note = _note(app)
+    if note and x < s.cols - 2:
         s.put(max(x + 1, s.cols - width(note)), y, fit(note, max(s.cols - x - 1, 0)), TAG)
 
 
@@ -527,7 +622,7 @@ def _network(app: "App", y: int) -> None:
     """The Network tab's rows: its own selection and scroll, drawn under the header at y."""
     s, st = app.screen, app.state
     nics = app.snap.system.nics if app.snap else []
-    rows = max(s.rows - y - 1, 1)
+    rows = max(s.rows - y - foot_plan(app)[0], 1)
     app.layout["list_y"], app.layout["list_rows"] = y, rows
     st.net_selected = max(0, min(st.net_selected, len(nics) - 1))
     if st.net_selected < st.net_top:
@@ -569,7 +664,7 @@ def draw(app: "App") -> None:
     vis, prefix = listing.visible(snap.procs if snap else [], sort, reverse, st.filter,
                                   st.user, st.tree, st.folded, mem_total)
     app.visible = vis
-    rows = max(s.rows - y - 1, 1)
+    rows = max(s.rows - y - foot_plan(app)[0], 1)
     app.layout["list_y"], app.layout["list_rows"] = y, rows
     # htop: the bar stays on its row while the list moves under it (a re-sort too); F follows
     # one process until you move (menus fix their targets when they open: keys.py)

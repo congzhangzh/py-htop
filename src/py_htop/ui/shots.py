@@ -1,10 +1,11 @@
-"""Screenshot (`w`) and snapshot (`W`): files named py-htop-YYYYMMDD-HHMMSS[-N].<ext>, never
-overwriting one (-N is added), in app.shots_dir (settings `shots_dir`; "" = the current directory).
-
-screenshot: the screen as last drawn, `.txt` (plain) and `.ans` (with SGR colours).
-snapshot:   the whole process table now (the frozen one while paused), every row and every
-            field, unfiltered: `.json` (rows and the system's meters) and `.csv`.
+"""Save (`w`, and `W` the same): ONE dated folder py-htop-YYYYMMDD-HHMMSS[-N]/ in app.shots_dir
+(settings `shots_dir`; "" = the current directory), never overwriting (the folder is made with
+exist_ok=False, -N is added on a clash), holding
+    screen.txt, screen.ans    the screen as last drawn (plain; with SGR colours)
+    processes.json, processes.csv   the whole process table now (the frozen one while paused),
+                              every row and every field, unfiltered.
 """
+
 from __future__ import annotations
 
 import csv
@@ -16,15 +17,19 @@ from dataclasses import asdict, fields
 from py_htop.term.screen import WIDE_TAIL, Style
 
 
-def _base(app, exts: tuple[str, ...]) -> str:
+def _folder(app) -> str:
+    """Make and return the new dated folder (a clash with an existing one adds -N)."""
     d = os.path.abspath(app.shots_dir or ".")
     os.makedirs(d, exist_ok=True)
     stem = os.path.join(d, "py-htop-" + time.strftime("%Y%m%d-%H%M%S"))
-    n, base = 1, stem
-    while any(os.path.exists(base + e) for e in exts):
-        n += 1
-        base = f"{stem}-{n}"
-    return base
+    n, path = 1, stem
+    while True:
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            n += 1
+            path = f"{stem}-{n}"
 
 
 def _sgr(s: Style) -> str:
@@ -62,20 +67,16 @@ def _write(path: str, text: str) -> None:
         f.write(text)
 
 
-def screenshot(app) -> list[str]:
-    base = _base(app, (".txt", ".ans"))
-    paths = [base + ".txt", base + ".ans"]
+def _screen_files(app, folder: str) -> list[str]:
+    paths = [os.path.join(folder, "screen.txt"), os.path.join(folder, "screen.ans")]
     _write(paths[0], "\n".join(r.rstrip() for r in app.screen.text()) + "\n")
     _write(paths[1], ansi(app.screen))
     return paths
 
 
-def snapshot(app) -> list[str]:
-    """Raises ValueError before the first collection (nothing to save)."""
+def _table_files(app, folder: str) -> list[str]:
     from py_htop.ui import listing
     snap = app.snap
-    if snap is None:
-        raise ValueError("no snapshot yet")
     mem_total = snap.system.mem_total
     procs, _ = listing.visible(snap.procs, app.state.sort, app.state.reverse, "", None, False,
                                None, mem_total)
@@ -85,8 +86,7 @@ def snapshot(app) -> list[str]:
         r = asdict(p)
         r["mem_pct"] = round(p.rss * 100.0 / mem_total, 2) if mem_total else 0.0
         rows.append(r)
-    base = _base(app, (".json", ".csv"))
-    paths = [base + ".json", base + ".csv"]
+    paths = [os.path.join(folder, "processes.json"), os.path.join(folder, "processes.csv")]
     doc = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "paused": app.state.paused,
            "collector": snap.collector, "system": asdict(snap.system), "processes": rows}
     _write(paths[0], json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
@@ -98,8 +98,18 @@ def snapshot(app) -> list[str]:
     return paths
 
 
+def save(app) -> list[str]:
+    """The four files in one new folder; returns their paths. Raises ValueError before the first
+    collection (nothing to save: no folder is made) and OSError when it cannot write."""
+    if app.snap is None:
+        raise ValueError("no snapshot yet")
+    folder = _folder(app)
+    return _screen_files(app, folder) + _table_files(app, folder)
+
+
+screenshot = snapshot = save          # the IPC's old names: the same action, the same answer
+
+
 def message(paths: list[str]) -> str:
     from py_htop.i18n import t
-    stem, ext = os.path.splitext(paths[0])
-    exts = ",".join(os.path.splitext(p)[1][1:] for p in paths)
-    return t("msg.saved", path=f"{stem}.{{{exts}}}")
+    return t("msg.saved", path=os.path.dirname(paths[0]))
