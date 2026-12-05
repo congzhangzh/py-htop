@@ -38,8 +38,9 @@ query itself is ~2 ms), the slow 4-core Linux box 126.5 ms. A cold first start c
 | When | Commit | Machine | Change | changed frame | unchanged | full repaint | draw | Result |
 |---|---|---|---|---|---|---|---|---|
 | 12-05 04:19 | `8a9fe45` | Linux x86_64 (this box, load ~9) | First run: the diff renderer, styles interned | 3400 B, 1.69 ms | 0 B, 0.06 ms | 4847 B, 2.12 ms | 4.75 ms | [first](results/render-first-20261205-0419.json) |
+| 12-05 04:39 | `9b31d2f` | Linux x86_64 (this box, load ~15) | ui's real screen (comp-ui batch 2: more columns and meters, 8 styles where the old view had 4); the renderer is unchanged since `8a9fe45`, and a replay through `tests/vtsim.py` shows the terminal equal to the screen after every frame. Changed: 1960 cells a refresh (was 1586), ~2.1 B a cell as before; full: +1292 B of text, +1533 B of colour switches (164, was 42) | 4042 B, 1.30 ms | 0 B, 0.04 ms | 7493 B, 1.67 ms | 3.52 ms | [ui-screen](results/render-ui-screen-20261205-0439.json) |
 
-For scale: the full repainter (`FullRenderer`) writes ~11 KB for every frame, changed or not.
+For scale: the full repainter (`FullRenderer`) writes ~12.6 KB for every frame (~11 KB on the first view), changed or not.
 
 CI gates it with `release/render_gate.py` on every OS: the bytes exactly against the newest
 `results/render-*.json` (a change to the view or the renderer that moves them comes with a new

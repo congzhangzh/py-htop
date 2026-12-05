@@ -134,6 +134,28 @@ def test_parser_paste_split_end():
     assert ev == [Key("x")] and not p.paste
 
 
+def test_windows_key_records_modifier_press_is_no_nul():
+    """The records ConPTY gave for 'A', a NUL byte and 'b' over ssh -tt (Windows 11, 2026-12-05,
+    mesh/1abca97-gate/win_records.txt): a capital comes wrapped in Shift presses whose char is a
+    zero WCHAR ('\\x00', truthy), and was read as Ctrl+Space before every capital letter. The NUL
+    itself is Ctrl+'2' with a zero char and must stay one."""
+    from py_htop.term._win import KEY_EVENT_RECORD, key_text
+    recs = [  # bKeyDown, wRepeatCount, wVirtualKeyCode, wVirtualScanCode, UnicodeChar, dwControlKeyState
+        (1, 1, 0x10, 0x2a, "\x00", 0x10), (1, 1, 0x00, 0x00, "A", 0x00),
+        (0, 1, 0x41, 0x1e, "A", 0x10), (0, 1, 0x10, 0x2a, "\x00", 0x00),
+        (1, 1, 0x10, 0x2a, "\x00", 0x10), (1, 1, 0x11, 0x1d, "\x00", 0x18),
+        (1, 1, 0x32, 0x00, "\x00", 0x18), (0, 1, 0x32, 0x03, "\x00", 0x18),
+        (0, 1, 0x11, 0x1d, "\x00", 0x10), (0, 1, 0x10, 0x2a, "\x00", 0x00),
+        (1, 1, 0x00, 0x00, "b", 0x00), (0, 1, 0x42, 0x30, "b", 0x00),
+        (1, 3, 0x00, 0x00, "x", 0x00),                    # a held key: its repeat count
+        (1, 1, 0xA2, 0x1d, "\x00", 0x08), (1, 1, 0x5B, 0x5b, "\x00", 0x00),  # LCONTROL, LWIN alone
+    ]
+    s = "".join(key_text(KEY_EVENT_RECORD(*r)) for r in recs)
+    assert s == "A\x00bxxx"
+    ev, _ = parse(s)
+    assert ev == [Key("A"), Key("space", ctrl=True), Key("b"), Key("x"), Key("x"), Key("x")]
+
+
 # -- caps from the terminal's answers ------------------------------------------------------
 def test_caps_from_replies():
     base = Caps(name="plain")
