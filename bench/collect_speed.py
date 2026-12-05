@@ -16,7 +16,9 @@ And `lead` = psutil's wall_ms / the own collector's, both measured here, back to
 --interval 1.0 paces the own collector's rounds as the app does (a sleeping process's line is
 reused, so back to back flatters Linux); psutil always runs back to back.
 `check` compares the own collector with psutil, pid by pid (ppid, user, command line, RSS
-within 25 %): how many of the pids both saw agree.
+within 25 %): how many of the pids both saw agree; a mismatch is kept as its pid, field and two
+lengths only, never the text (the --json line is committed as a baseline: no user names, command
+lines or paths in it).
 """
 from __future__ import annotations
 
@@ -63,10 +65,14 @@ def bench(col, rounds: int, interval: float = 0.0) -> dict:
 
 
 def check(own, ref) -> dict:
-    """pid by pid against psutil, for the pids both saw with the same start time (±1 s)"""
+    """pid by pid against psutil, for the pids both saw with the same start time (±1 s).
+
+    Its result is committed (bench/results): it holds counts, and for up to 8 mismatches only
+    {pid, field, own_len, psutil_len}, never a user name, a command line or a path (one held
+    a Windows laptop's installed app paths once, and history had to be rewritten)."""
     r = {p.pid: p for p in ref.procs}
     both = agree_ppid = agree_user = agree_cmd = agree_rss = 0
-    bad: list[str] = []
+    bad: list[dict] = []
     import psutil
     for p in own.procs:
         q = r.get(p.pid)
@@ -78,7 +84,8 @@ def check(own, ref) -> dict:
         if p.user == ru or (p.user == "?" and not ru):
             agree_user += 1
         elif len(bad) < 8:
-            bad.append(f"user pid {p.pid}: {p.user!r} vs psutil {ru!r}")
+            bad.append({"pid": p.pid, "field": "user", "own_len": len(p.user or ""),
+                        "psutil_len": len(ru)})
         try:
             rc = " ".join(psutil.Process(p.pid).cmdline())
         except Exception:
@@ -87,7 +94,8 @@ def check(own, ref) -> dict:
                 not rc and not p.cmdline):
             agree_cmd += 1
         elif len(bad) < 8:
-            bad.append(f"cmd pid {p.pid}: {(p.cmdline or '')[:60]!r} vs {rc[:60]!r}")
+            bad.append({"pid": p.pid, "field": "cmdline", "own_len": len(p.cmdline or ""),
+                        "psutil_len": len(rc)})
         if p.denied or q.denied or abs(p.rss - q.rss) <= 0.25 * max(q.rss, 1) + 65536:
             agree_rss += 1
     return {"both": both, "ppid": agree_ppid, "user": agree_user, "cmdline": agree_cmd,

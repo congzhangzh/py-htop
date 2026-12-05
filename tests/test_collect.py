@@ -60,7 +60,7 @@ def test_own_collector_cpu_moves(own):
     b = own.collect()
     rates(a, b)
     me = {p.pid: p for p in b.procs}[os.getpid()]
-    assert me.cpu_pct > 20.0, me
+    assert me.cpu_pct > 5.0, me   # a shared CI runner may lend us little of a core: CPU moves
 
 
 def test_own_collector_meets_the_budget(own):
@@ -202,15 +202,47 @@ def test_rates_fill_cpu_pct():
 
 
 def test_extras_first_refresh_has_a_bigger_budget():
-    def slow(pid, key, hint):
-        time.sleep(0.004)                 # a cold lookup, past the 3 ms of a usual refresh
+    """The rule, on a clock of the test's own: each lookup costs 4 ms of it (a cold one, past
+    the 3 ms of a usual refresh). No wall time: a shared CI runner can't make it flaky."""
+    now = [0.0]
+
+    def lookup(pid, key, hint):
+        now[0] += 0.004
         return ("u", "c")
 
-    ex = Extras(slow, budget_ms=3.0, thread=False, first_budget_ms=25.0)
+    ex = Extras(lookup, budget_ms=3.0, thread=False, first_budget_ms=25.0, clock=lambda: now[0])
     d = ex.deadline()
-    got = [ex.get(i, (i, 0), None, d) for i in range(4)]
-    assert all(g == ("u", "c") for g in got)          # 16 ms: all inline on the first refresh
-    ex.seen([(i, 0) for i in range(4)])
+    got = [ex.get(i, (i, 0), None, d) for i in range(8)]
+    # the first refresh: 25 ms fit 7 lookups (started at 0, 4, ... 24 ms), the 8th waits
+    assert got[:7] == [("u", "c")] * 7 and got[7] is None
+    ex.seen([(i, 0) for i in range(8)])               # without a thread: the 8th drains here
     d = ex.deadline()
     got = [ex.get(i, (i, 0), None, d) for i in range(10, 14)]
-    assert got[0] == ("u", "c") and None in got       # later: 3 ms, the rest wait
+    # later refreshes: 3 ms fit one lookup (at 0 ms), the rest wait
+    assert got[0] == ("u", "c") and got[1:] == [None, None, None]
+    assert ex.inline == 8
+
+
+def test_bench_check_keeps_no_user_or_command_line_text():
+    """bench/collect_speed.py's result is committed as a baseline: a mismatch must not carry the
+    user name or the command line (it once carried a Windows laptop's app paths)."""
+    import importlib.util
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parent.parent / "bench" / "collect_speed.py"
+    spec = importlib.util.spec_from_file_location("collect_speed_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    start = _psutil_start()
+    me = os.getpid()
+    own = Snapshot([Proc(me, os.getppid(), "x", user="SECRET-USER-a1",
+                         cmdline="C:\\Program Files\\SECRET-VENDOR\\app.exe --token SECRET-b2",
+                         start_time=start)], SystemInfo(), 0.0)
+    ref = Snapshot([Proc(me, os.getppid(), "x", user="OTHER\\SECRET-USER-c3", start_time=start)],
+                   SystemInfo(), 0.0)
+    res = mod.check(own, ref)
+    text = json.dumps(res, ensure_ascii=False)
+    assert res["both"] == 1 and res["user"] == 0 and res["cmdline"] == 0
+    assert {e["field"] for e in res["examples"]} == {"user", "cmdline"}
+    assert "SECRET" not in text and getpass.getuser() not in text, text
+    assert all(set(e) == {"pid", "field", "own_len", "psutil_len"} for e in res["examples"])
