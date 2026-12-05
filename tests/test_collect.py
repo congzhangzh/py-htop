@@ -80,7 +80,7 @@ def test_extras_inline_then_thread():
         seen.append((pid, threading.current_thread().name))
         return (f"u{pid}", f"cmd {hint}")
 
-    ex = Extras(lookup, budget_ms=0.0, idle_exit=0.2)   # nothing inline: misses to the thread
+    ex = Extras(lookup, budget_ms=0.0, idle_exit=0.2, first_budget_ms=0.0)   # all to the thread
     d = ex.deadline()
     assert ex.get(1, (1, 0), "a", d) is None and ex.get(2, (2, 0), "b", d) is None
     assert ex.get(1, (1, 0), "a", d) is None  # queued once
@@ -116,7 +116,7 @@ def test_extras_inline_budget_and_refusal_and_prune():
 
 
 def test_extras_without_thread_drains_at_seen():
-    ex = Extras(lambda pid, key, hint: ("u", "c"), budget_ms=0.0, thread=False)
+    ex = Extras(lambda pid, key, hint: ("u", "c"), budget_ms=0.0, thread=False, first_budget_ms=0)
     assert ex.get(1, (1, 0), None, ex.deadline()) is None
     ex.seen([(1, 0)])
     assert ex.get(1, (1, 0), None, ex.deadline()) == ("u", "c")
@@ -199,3 +199,18 @@ def test_rates_fill_cpu_pct():
                   Proc(2, 0, "y", cpu_time=9.0, start_time=6.0)], SystemInfo(), 11.0)
     rates(a, b)
     assert b.procs[0].cpu_pct == pytest.approx(50.0) and b.procs[1].cpu_pct == 0.0
+
+
+def test_extras_first_refresh_has_a_bigger_budget():
+    def slow(pid, key, hint):
+        time.sleep(0.004)                 # a cold lookup, past the 3 ms of a usual refresh
+        return ("u", "c")
+
+    ex = Extras(slow, budget_ms=3.0, thread=False, first_budget_ms=25.0)
+    d = ex.deadline()
+    got = [ex.get(i, (i, 0), None, d) for i in range(4)]
+    assert all(g == ("u", "c") for g in got)          # 16 ms: all inline on the first refresh
+    ex.seen([(i, 0) for i in range(4)])
+    d = ex.deadline()
+    got = [ex.get(i, (i, 0), None, d) for i in range(10, 14)]
+    assert got[0] == ("u", "c") and None in got       # later: 3 ms, the rest wait

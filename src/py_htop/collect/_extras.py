@@ -6,7 +6,7 @@ hands its new processes to one `Extras`:
 
 - a looked-up value is cached by (pid, start key), so a reused pid is a new process;
 - each refresh spends at most `budget_ms` looking up new ones inline (most refreshes have none
-  or a few, and the first screen gets as many as fit);
+  or a few), the first refresh `first_budget_ms`, so the first screen has them;
 - the rest go to one daemon thread in one batch at the refresh's end (seen()), and a later
   refresh picks them up (until then they stay
   None, which the UI shows as pending);
@@ -28,9 +28,13 @@ Lookup = Callable[[int, Key, object], tuple[str, str]]
 
 class Extras:
     def __init__(self, lookup: Lookup, budget_ms: float = 3.0, thread: bool = True,
-                 prune_every: int = 30, idle_exit: float = 1.0):
+                 prune_every: int = 30, idle_exit: float = 1.0, first_budget_ms: float = 25.0):
         self.lookup = lookup
         self.budget = budget_ms / 1000.0
+        # the first refresh may spend more, so the first screen has users and commands: its
+        # first lookup alone is cold (the user database loads) and overran 3 ms in the demo box,
+        # leaving every row pending; 25 ms keeps the start well inside its 300 ms
+        self.first_budget = max(first_budget_ms, budget_ms) / 1000.0
         self.prune_every = prune_every
         self.idle_exit = idle_exit
         self._done: dict[Key, tuple[str, str]] = {}
@@ -64,7 +68,7 @@ class Extras:
 
     def deadline(self) -> float:
         """Call once per refresh, before the first get()."""
-        return time.perf_counter() + self.budget
+        return time.perf_counter() + (self.first_budget if self._rounds == 0 else self.budget)
 
     def seen(self, keys: Iterable[Key]) -> None:
         """Call once per refresh, after the last get(), with every key it saw: hands the
