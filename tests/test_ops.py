@@ -207,3 +207,20 @@ def test_windows_denied_split():
     want = Reason.PROTECTED if elevated else Reason.NEEDS_ADMIN
     assert ow.why_denied(os.getpid(), "x").reason == want
     assert ow.WindowsOps().send(4, Signal("win.end", 0)).reason == Reason.PROTECTED
+
+
+@pytest.mark.skipif(not WIN, reason="Windows' access-denied split")
+def test_windows_system_processes_are_another_users():
+    """Reads only: SYSTEM's processes classify as another user's (or protected), through the
+    token or, where the token is closed, the WTS process list; never acted on."""
+    from py_htop import ops_windows as ow
+    assert ow._owner_is_me_wts(os.getpid()) is True
+    system = []
+    for p in psutil.process_iter(["pid", "username"]):
+        if (p.info["username"] or "").upper().endswith("\\SYSTEM") and p.pid not in (0, 4):
+            system.append(p.pid)
+    assert system
+    got = {pid: ow.why_denied(pid, "x").reason for pid in system[:12]}
+    assert set(got.values()) <= {Reason.OTHER_USER, Reason.PROTECTED, Reason.GONE}, got
+    assert Reason.OTHER_USER in got.values(), got
+    assert ow._owner_is_me_wts(system[0]) in (False, None)

@@ -320,8 +320,10 @@ def run_headless(app, server: Server, frame: float = 0.05,
     """A loop without a terminal (App with ScriptedInput, no renderer): poll, step, sleep;
     until the app quits (the `q` key through the channel) or `until` (monotonic) passes.
     For the mesh and the tests: `python -m py_htop.ipc --headless 120x40`."""
-    while not app.state.quit and (until is None or time.monotonic() < until):
+    while until is None or time.monotonic() < until:
         server.poll()
+        if app.state.quit:                 # `q` came through the channel: no slow last frame
+            break
         app.step()
         time.sleep(frame)
     server.poll()
