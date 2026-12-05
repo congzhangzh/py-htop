@@ -36,7 +36,7 @@ def _argparse() -> "argparse.ArgumentParser":
     ap.add_argument("--fake", action="store_true",
                     help="fake processes and operations that touch nothing (the UI without data)")
     ap.add_argument("--lang", default=None, help="the language: en, zh, ja, fr")
-    ap.add_argument("-d", "--delay", type=int, default=15, metavar="TENTHS",
+    ap.add_argument("-d", "--delay", type=int, default=None, metavar="TENTHS",
                     help="the refresh interval in tenths of a second (as htop; default 15)")
     ap.add_argument("--debug", action="store_true", help="open with the debug overlay shown")
     ap.add_argument("--ipc", action="store_true",
@@ -55,7 +55,7 @@ def _fast(argv: list[str]):
     parses it, so its errors and help stay the reference. tests/test_ui.py checks both agree."""
     from types import SimpleNamespace
     a = SimpleNamespace(**{f: False for f in _FLAGS}, screen=None, collector=None, lang=None,
-                        delay=15)
+                        delay=None)
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -172,7 +172,10 @@ def _interactive(col, a) -> int:
     server = None
     try:
         app = App(col, default_ops(fake=a.fake), tm.input, tm.renderer, tm.caps,
-                  interval=max(a.delay, 1) / 10.0)
+                  interval=max(15 if a.delay is None else a.delay, 1) / 10.0)
+        app.load_settings()
+        if a.delay is not None:
+            app.interval = max(a.delay, 1) / 10.0       # -d wins over the settings file
         app.state.overlay = a.debug
         if a.ipc:
             from py_htop import ipc

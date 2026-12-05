@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     cols, rows = (int(v) for v in a.headless.lower().split("x"))
     app = App(default_collector("fake" if a.fake else None), default_ops(fake=a.fake),
               ScriptedInput(size=(cols, rows)), None, PLAIN)
+    app.load_settings()
     with ipc.serve(app) as server:
         # its own pid: on Windows a venv's python.exe is a launcher, the pid a parent sees is not it
         print(f"py-htop ipc {os.getpid()} {server.address}", flush=True)

@@ -45,4 +45,12 @@ CATALOG = {
     "help.affinity": "choisir les processeurs d'un processus", "help.overlay": "l'affichage de débogage",
     "help.help": "cette aide", "help.quit": "quitter", "help.mouse_keys": "Souris",
     "help.mouse": "cliquer une ligne pour la choisir, un en-tête pour trier, molette pour défiler",
+    "hdr.paused": "EN PAUSE",
+    "help.pause": "pause ou reprise : fige la liste et les jauges",
+    "help.shots": "enregistrer l'écran (w) ou toute la table des processus (W) dans des fichiers",
+    "help.save": "enregistrer cette vue comme défaut (fichier de réglages)",
+    "msg.saved": "Enregistré : {path}",
+    "msg.save_failed": "Enregistrement impossible : {detail}",
+    "msg.settings_saved": "Vue enregistrée comme défaut : {path}",
+    "msg.settings_bad": "Réglages non utilisés : {keys}",
 }

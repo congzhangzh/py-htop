@@ -40,4 +40,12 @@ CATALOG = {
     "help.affinity": "プロセスが使える CPU を設定", "help.overlay": "デバッグ表示",
     "help.help": "このヘルプ", "help.quit": "終了", "help.mouse_keys": "マウス",
     "help.mouse": "行をクリックで選択、列見出しをクリックで並べ替え、ホイールでスクロール",
+    "hdr.paused": "一時停止中",
+    "help.pause": "一時停止と再開：リストとメーターを固定",
+    "help.shots": "画面 (w) またはプロセス表全体 (W) をファイルに保存",
+    "help.save": "この表示を既定として保存（設定ファイル）",
+    "msg.saved": "保存しました：{path}",
+    "msg.save_failed": "保存できません：{detail}",
+    "msg.settings_saved": "この表示を既定として保存しました：{path}",
+    "msg.settings_bad": "使われなかった設定：{keys}",
 }
